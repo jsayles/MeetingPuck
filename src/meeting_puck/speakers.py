@@ -1,0 +1,151 @@
+"""Label speakers by voice, with direction as the fallback.
+
+Each segment long enough for a reliable voiceprint (TitaNet embedding) is
+compared with every known speaker's average voiceprint. Close enough: same
+speaker. Otherwise: a new speaker. So someone who moves around the table keeps
+their label. Short segments fall back to direction: the most recent speaker
+heard from about the same angle.
+
+Calibration (2026-11-29, TitaNet large, one real speaker plus four sample clips):
+the same voice from opposite sides of the puck scored 0.59 to 0.65, other voices
+scored at most 0.14 against it. A 1.3 s segment matched poorly with everything.
+A threshold of 0.35 merged two different sample voices (0.45), so MATCH is 0.5.
+MATCH and MIN_VOICE_S are first guesses until a real multi-person recording.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+MATCH = 0.5  # cosine similarity to a speaker's average voiceprint
+MIN_VOICE_S = 1.5  # shorter segments use direction instead
+NEAR_DEGREES = 35.0
+
+
+def circular_mean(angles: list[float]) -> float | None:
+    if not angles:
+        return None
+    x = sum(math.cos(math.radians(a)) for a in angles)
+    y = sum(math.sin(math.radians(a)) for a in angles)
+    if math.hypot(x, y) < 1e-9:
+        return None
+    return math.degrees(math.atan2(y, x)) % 360
+
+
+def angle_diff(a: float, b: float) -> float:
+    return abs((a - b + 180) % 360 - 180)
+
+
+class VoiceEmbedder:
+    """TitaNet speaker embeddings via sherpa-onnx. Returns unit vectors."""
+
+    def __init__(self, model_path: Path, num_threads: int = 2):
+        import sherpa_onnx
+
+        cfg = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
+            model=str(model_path), num_threads=num_threads
+        )
+        self._ex = sherpa_onnx.SpeakerEmbeddingExtractor(cfg)
+
+    def __call__(self, samples: np.ndarray, sample_rate: int) -> np.ndarray:
+        stream = self._ex.create_stream()
+        stream.accept_waveform(sample_rate, np.ascontiguousarray(samples, np.float32))
+        stream.input_finished()
+        v = np.array(self._ex.compute(stream), np.float32)
+        return v / (np.linalg.norm(v) + 1e-9)
+
+
+@dataclass
+class Speaker:
+    number: int
+    name: str | None = None  # learned during introductions
+    centroid: np.ndarray | None = None  # unit vector, None until heard long enough
+    voice_count: int = 0
+    last_angle: float | None = None
+    last_t: float = -math.inf
+
+    @property
+    def label(self) -> str:
+        return self.name or self.default_label
+
+    @property
+    def default_label(self) -> str:
+        return f"Speaker {self.number}"
+
+    def add_voice(self, v: np.ndarray) -> None:
+        total = v if self.centroid is None else self.centroid * self.voice_count + v
+        self.centroid = total / (np.linalg.norm(total) + 1e-9)
+        self.voice_count += 1
+
+
+@dataclass
+class Assignment:
+    speaker: Speaker | None
+    angle: float | None
+    how: str  # "voice", "new voice", "direction", "unknown"
+    similarity: float | None = None
+
+    @property
+    def label(self) -> str:
+        name = self.speaker.label if self.speaker else "Speaker ?"
+        return f"{name} (~{round(self.angle):d}°)" if self.angle is not None else name
+
+    @property
+    def detail(self) -> str:
+        sim = f" {self.similarity:.2f}" if self.similarity is not None else ""
+        return f"{self.how}{sim}"
+
+
+@dataclass
+class SpeakerMap:
+    embed: Callable[[np.ndarray, int], np.ndarray]
+    match: float = MATCH
+    min_voice_s: float = MIN_VOICE_S
+    near_degrees: float = NEAR_DEGREES
+    speakers: list[Speaker] = field(default_factory=list)
+
+    def assign(
+        self, samples: np.ndarray, sample_rate: int, t: float, angles: list[float]
+    ) -> Assignment:
+        angle = circular_mean(angles)
+        if len(samples) / sample_rate >= self.min_voice_s:
+            result = self._by_voice(self.embed(samples, sample_rate), angle)
+        else:
+            result = self._by_direction(angle)
+        if result.speaker is not None:
+            result.speaker.last_t = t
+            if angle is not None:
+                result.speaker.last_angle = angle
+        return result
+
+    def _by_voice(self, v: np.ndarray, angle: float | None) -> Assignment:
+        known = [s for s in self.speakers if s.centroid is not None]
+        if known:
+            sims = [float(v @ s.centroid) for s in known]
+            i = int(np.argmax(sims))
+            if sims[i] >= self.match:
+                known[i].add_voice(v)
+                return Assignment(known[i], angle, "voice", sims[i])
+            best = sims[i]
+        else:
+            best = None
+        speaker = Speaker(len(self.speakers) + 1)
+        speaker.add_voice(v)
+        self.speakers.append(speaker)
+        return Assignment(speaker, angle, "new voice", best)
+
+    def _by_direction(self, angle: float | None) -> Assignment:
+        if angle is not None:
+            near = [
+                s
+                for s in self.speakers
+                if s.last_angle is not None and angle_diff(s.last_angle, angle) <= self.near_degrees
+            ]
+            if near:
+                return Assignment(max(near, key=lambda s: s.last_t), angle, "direction")
+        return Assignment(None, angle, "unknown")

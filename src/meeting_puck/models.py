@@ -41,7 +41,15 @@ PARAKEET = Model(
     size_mb=487,
 )
 
-ALL = (SILERO_VAD, PARAKEET)
+TITANET = Model(
+    name="NeMo TitaNet large (speaker embeddings)",
+    url="https://github.com/k2-fsa/sherpa-onnx/releases/download/"
+    "speaker-recongition-models/nemo_en_titanet_large.onnx",  # sic: "recongition"
+    path=MODELS_DIR / "nemo_en_titanet_large.onnx",
+    size_mb=101,
+)
+
+ALL = (SILERO_VAD, PARAKEET, TITANET)
 
 
 class ModelMissing(RuntimeError):

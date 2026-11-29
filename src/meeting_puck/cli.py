@@ -79,7 +79,7 @@ def main() -> None:
     p.set_defaults(func=cmd_setup)
 
     p = sub.add_parser("record", help="record a meeting to a Markdown transcript")
-    p.add_argument("--out", type=Path, default=Path("."), help="folder for the transcript")
+    p.add_argument("--out", type=Path, default=Path("recordings"), help="folder for the transcript")
     p.add_argument("--keep-audio", action="store_true", help="also save a WAV beside it")
     p.add_argument("--seconds", type=float, default=None, help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_record)

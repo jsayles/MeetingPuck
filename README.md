@@ -174,9 +174,9 @@ Everything Python lives in the project: `uv` creates `.venv/` from `pyproject.to
 `./puck.py` is the entry point, like Django's `manage.py`. It hands itself to `uv run`, so it always uses the project's `.venv` (created and synced on first run). It works from any folder and keeps that folder as the current directory, so output lands where you run it.
 
 ```sh
-./puck.py setup                 # download models into models/ (once, about 490 MB)
-./puck.py record                # record a meeting to "<date> <time> Meeting.md" here
-./puck.py record --keep-audio   # also keep a WAV beside it
+./puck.py setup                 # download models into models/ (once, about 590 MB)
+./puck.py record                # record a meeting to recordings/YYYYMMDD_HHMM.md
+./puck.py record --keep-audio   # also keep recordings/YYYYMMDD_HHMM.wav beside it
 ./puck.py ctl VERSION           # read any control value
 ./puck.py ctl LED_COLOR 0x00FF00  # write one
 ./puck.py spike                 # record 30 s to recordings/, log DoA, VAD and mute
@@ -205,10 +205,12 @@ uv run ruff format . && uv run ruff check . && uv run pytest
 
 - **Ring:** green with a bright arc pointing at whoever is talking. All red while muted.
 - **Mute:** the space bar or the puck's mute button. Both use the chip's hardware mute, so the mics really go silent, and both stay in sync. While recording, the app owns the button. On exit it hands the button back to the firmware.
+- **Names:** introductions are on when recording starts. Each person says their name ("I'm Jacob", "my name is Jacob Sayles", or just "Jacob Sayles") and their label changes from `Speaker 1` to the name, including lines written before. Press `i` to end introductions; left on, it keeps listening for names all meeting. The status line shows `INTRO` while it is on.
+- **Spelling:** put known names in `names.txt` next to `puck.py`, one per line. A heard name close to a listed one takes the listed spelling (Parakeet hears "Jacob Sales", the transcript says "Jacob Sayles"); a first name alone also matches. `names.txt` stays out of git.
 - **Stop:** `q` or Ctrl-C. The transcript is written line by line as you go, so even a crash keeps what was said.
-- **Transcript:** each line has a timestamp and a seat label such as `Seat A (~45°)`. Seats come from the direction of the voice, not from who is speaking. Muted stretches show as `*[paused 3m 12s]*`.
+- **Transcript:** each line has a timestamp and a speaker label such as `Speaker 1 (~45°)`. Speakers are told apart by voice (TitaNet voiceprints), so someone who moves keeps their label. The angle is the direction the voice came from. Very short remarks fall back to direction and may show `Speaker ?`. Muted stretches show as `*[paused 3m 12s]*`.
 
-How it works: the XVF3800 does the audio processing and direction finding. Silero VAD decides where speech starts and stops (a guided test showed the chip's own speech signals also fire on typing and tapping). Parakeet TDT 0.6B v3 transcribes each segment on the CPU, about 30 times faster than real time on an M2 Max.
+How it works: the XVF3800 does the audio processing and direction finding. Silero VAD decides where speech starts and stops (a guided test showed the chip's own speech signals also fire on typing and tapping). Parakeet TDT 0.6B v3 transcribes each segment on the CPU, about 30 times faster than real time on an M2 Max. NeMo TitaNet large computes a voiceprint per segment to tell speakers apart.
 
 ### Microphone permission
 

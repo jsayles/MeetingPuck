@@ -1,13 +1,14 @@
 """Markdown transcript, written as the meeting goes.
 
 Each line is appended and flushed straight away, so a crash keeps everything
-transcribed so far. The frontmatter (duration, seats) is filled in at the end.
+transcribed so far. The frontmatter (duration, speakers) is filled in at the end.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import os
+import re
 from pathlib import Path
 
 
@@ -26,10 +27,11 @@ def human(seconds: float) -> str:
 
 
 def transcript_path(out_dir: Path, started: dt.datetime) -> Path:
-    base = out_dir / f"{started:%Y-%m-%d %H%M} Meeting.md"
-    path, n = base, 2
-    while path.exists():
-        path = base.with_name(f"{base.stem} {n}.md")
+    """recordings/20261129_1400.md; a second session in the same minute gets _2."""
+    stem = f"{started:%Y%m%d_%H%M}"
+    path, n = out_dir / f"{stem}.md", 2
+    while path.exists() or path.with_suffix(".wav").exists():
+        path = out_dir / f"{stem}_{n}.md"
         n += 1
     return path
 
@@ -42,7 +44,7 @@ class TranscriptWriter:
         self.device = device
         path.parent.mkdir(parents=True, exist_ok=True)
         self._f = path.open("w", encoding="utf-8")
-        self._f.write(self._frontmatter(duration=None, seats=None))
+        self._f.write(self._frontmatter(duration=None, speakers=None))
         self._f.write(f"\n# Meeting {started:%Y-%m-%d %H:%M}\n\n")
         self._flush()
 
@@ -56,21 +58,28 @@ class TranscriptWriter:
         self._write(md + "\n\n")
         return md
 
-    def close(self, duration: float, seats: dict[str, int]) -> None:
+    def close(
+        self, duration: float, speakers: list[str], renames: dict[str, str] | None = None
+    ) -> None:
+        """Fill in the frontmatter and rename "Speaker N" lines written before a name was known."""
         self._f.close()
         body = self.path.read_text(encoding="utf-8")
         end = body.index("\n---\n", 4) + len("\n---\n")
-        self.path.write_text(self._frontmatter(duration, seats) + body[end:], encoding="utf-8")
+        body = body[end:]
+        if renames:
+            pattern = re.compile(r"^(\*\*\[[\d:]+\] )(Speaker \d+)(?=[ :])", re.MULTILINE)
+            body = pattern.sub(lambda m: m.group(1) + renames.get(m.group(2), m.group(2)), body)
+        self.path.write_text(self._frontmatter(duration, speakers) + body, encoding="utf-8")
 
-    def _frontmatter(self, duration: float | None, seats: dict[str, int] | None) -> str:
-        seat_str = "{" + ", ".join(f"{k}: {v}" for k, v in seats.items()) + "}" if seats else "{}"
+    def _frontmatter(self, duration: float | None, speakers: list[str] | None) -> str:
+        who = "[" + ", ".join(speakers) + "]" if speakers is not None else "recording"
         return (
             "---\n"
             f"date: {self.started:%Y-%m-%dT%H:%M}\n"
             f"duration: {hms(duration) if duration is not None else 'recording'}\n"
             f"model: {self.model}\n"
             f"device: {self.device}\n"
-            f"seats: {seat_str}\n"
+            f"speakers: {who}\n"
             "---\n"
         )
 

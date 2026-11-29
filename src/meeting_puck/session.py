@@ -27,10 +27,11 @@ import usb.core
 from meeting_puck import audio
 from meeting_puck.keys import Keys
 from meeting_puck.leds import Leds
-from meeting_puck.models import PARAKEET, SILERO_VAD, require
+from meeting_puck.models import PARAKEET, SILERO_VAD, TITANET, require
 from meeting_puck.mute import MuteController
-from meeting_puck.seats import SeatMap
+from meeting_puck.names import KnownNames, extract_name
 from meeting_puck.segmenter import Segment, Segmenter
+from meeting_puck.speakers import SpeakerMap, VoiceEmbedder
 from meeting_puck.writer import TranscriptWriter, hms, human, transcript_path
 from meeting_puck.xvf import XVF3800
 
@@ -72,6 +73,7 @@ class _Console:
 def run(out_dir: Path, keep_audio: bool, max_seconds: float | None = None) -> None:
     require(SILERO_VAD)
     require(PARAKEET)
+    require(TITANET)
 
     xvf = XVF3800.open()
     firmware = xvf.version()
@@ -82,7 +84,7 @@ def run(out_dir: Path, keep_audio: bool, max_seconds: float | None = None) -> No
 
     transcriber = Parakeet()
     segmenter = Segmenter.silero(SILERO_VAD.path, audio.SAMPLE_RATE)
-    seats = SeatMap()
+    speakers = SpeakerMap(VoiceEmbedder(TITANET.path))
 
     started = dt.datetime.now()
     path = transcript_path(out_dir, started)
@@ -92,9 +94,14 @@ def run(out_dir: Path, keep_audio: bool, max_seconds: float | None = None) -> No
         wav = sf.SoundFile(path.with_suffix(".wav"), "w", audio.SAMPLE_RATE, 1, subtype="PCM_16")
 
     console = _Console()
+    intro = threading.Event()  # introductions mode: on at start, `i` toggles
+    intro.set()
+    known = KnownNames.load()
     work: queue.Queue = queue.Queue()
     worker = threading.Thread(
-        target=_worker, args=(work, transcriber, seats, writer, console), daemon=True
+        target=_worker,
+        args=(work, transcriber, speakers, writer, console, intro, known),
+        daemon=True,
     )
     worker.start()
 
@@ -115,7 +122,8 @@ def run(out_dir: Path, keep_audio: bool, max_seconds: float | None = None) -> No
     angle, speech = 0, False
 
     print(f"Recording to {path}")
-    print("[space] mute/unmute   [q] stop   (the puck's button also mutes)\n")
+    print("[space] mute/unmute   [i] introductions on/off   [q] stop")
+    print('Introductions are on: say your names, e.g. "I\'m Jacob". Press i when done.\n')
 
     def t_now() -> float:
         return frames / audio.SAMPLE_RATE
@@ -183,6 +191,13 @@ def run(out_dir: Path, keep_audio: bool, max_seconds: float | None = None) -> No
                     if key == " ":
                         mute.toggle()
                         sync_mute(now)
+                    elif key in ("i", "I"):
+                        if intro.is_set():
+                            intro.clear()
+                            console.line(f"[{hms(now)}] introductions off")
+                        else:
+                            intro.set()
+                            console.line(f"[{hms(now)}] introductions on")
                     elif key in ("q", "Q"):
                         stop = True
 
@@ -209,6 +224,8 @@ def run(out_dir: Path, keep_audio: bool, max_seconds: float | None = None) -> No
                     else:
                         talk = f"speech {angle:3d}°" if speech else "quiet"
                         status = f"REC    {hms(now)}  {talk}"
+                    if intro.is_set():
+                        status += "  INTRO"
                     console.set_status(status)
 
                 if max_seconds is not None and now >= max_seconds:
@@ -226,7 +243,11 @@ def run(out_dir: Path, keep_audio: bool, max_seconds: float | None = None) -> No
         work.put(None)
         console.set_status("Finishing transcription...")
         worker.join()
-        writer.close(duration=now, seats=seats.summary())
+        writer.close(
+            duration=now,
+            speakers=[s.label for s in speakers.speakers],
+            renames={s.default_label: s.name for s in speakers.speakers if s.name},
+        )
         if wav is not None:
             wav.close()
         for step in (leds.stop, mute.stop):
@@ -240,8 +261,8 @@ def run(out_dir: Path, keep_audio: bool, max_seconds: float | None = None) -> No
     print(f"\r\033[KSaved {path} ({hms(now)})")
     if wav is not None:
         print(f"Audio {path.with_suffix('.wav')}")
-    if seats.seats:
-        print("Seats: " + ", ".join(s.label for s in seats.seats))
+    if speakers.speakers:
+        print("Speakers: " + ", ".join(s.label for s in speakers.speakers))
     if recovered or usb_failures:
         print(f"USB: {recovered} errors recovered by retry, {usb_failures} reads skipped")
 
@@ -251,7 +272,7 @@ def _angles(doa_log, seg: Segment) -> list[float]:
     return [a for t, a, sp in doa_log if seg.start <= t <= seg.end and sp]
 
 
-def _worker(work, transcriber, seats, writer, console) -> None:
+def _worker(work, transcriber, speakers, writer, console, intro, known) -> None:
     while (item := work.get()) is not None:
         try:
             if isinstance(item, _Pause):
@@ -260,9 +281,15 @@ def _worker(work, transcriber, seats, writer, console) -> None:
             text = transcriber.transcribe(item.segment.samples, audio.SAMPLE_RATE)
             if not text:
                 continue
-            seat = seats.assign(item.angles)
-            speaker = seat.label if seat else "Seat ?"
-            console.line(writer.line(item.segment.start, speaker, text))
+            seg = item.segment
+            who = speakers.assign(seg.samples, audio.SAMPLE_RATE, seg.start, item.angles)
+            if intro.is_set() and who.speaker is not None and (heard := extract_name(text)):
+                name = known.snap(heard)
+                if name != who.speaker.name:
+                    who.speaker.name = name
+                    console.line(f"[{hms(seg.start)}] {who.speaker.default_label} is {name}")
+            md = writer.line(seg.start, who.label, text)
+            console.line(f"{md}   ({who.detail})")
         except Exception as e:  # keep going; one bad segment must not end the meeting
             where = hms(item.segment.start) if isinstance(item, _Line) else "?"
             console.line(f"(segment at {where} failed: {e})")

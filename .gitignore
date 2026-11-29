@@ -16,7 +16,8 @@ recordings/
 transcripts/
 *.wav
 
+# People's names (spelling list for introductions)
+names.txt
+
 # macOS
 .DS_Store
-*Meeting.md
-*Meeting [0-9]*.md
