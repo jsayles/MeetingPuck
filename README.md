@@ -171,20 +171,44 @@ Write values with `--values`, e.g. `xvf_host.py LED_COLOR --values 0x00FF00`.
 
 Everything Python lives in the project: `uv` creates `.venv/` from `pyproject.toml` and `uv.lock`. On the host you need only uv, Python 3.15 and (for flashing) dfu-util.
 
+`./puck.py` is the entry point, like Django's `manage.py`. It hands itself to `uv run`, so it always uses the project's `.venv` (created and synced on first run). It works from any folder and keeps that folder as the current directory, so output lands where you run it.
+
 ```sh
-uv sync                       # create .venv and install dependencies
-scripts/fetch_vendor.sh       # clone Seeed's repo into vendor/ (firmware, reference tools)
-uv run puck ctl VERSION       # read any control value
-uv run puck ctl LED_COLOR 0x00FF00   # write one
-uv run puck spike             # record 30 s to recordings/, log DoA, VAD and mute
-uv run puck spike --mute-test # also mute from the Mac at 10 to 13 s
+./puck.py setup                 # download models into models/ (once, about 490 MB)
+./puck.py record                # record a meeting to "<date> <time> Meeting.md" here
+./puck.py record --keep-audio   # also keep a WAV beside it
+./puck.py ctl VERSION           # read any control value
+./puck.py ctl LED_COLOR 0x00FF00  # write one
+./puck.py spike                 # record 30 s to recordings/, log DoA, VAD and mute
+./puck.py spike --mute-test     # also mute from the Mac at 10 to 13 s
+./puck.py vadtest               # guided test of the chip's speech detection
+scripts/fetch_vendor.sh         # clone Seeed's repo into vendor/ (firmware, reference tools)
 ```
+
+From another folder, call it by path, or add an alias to `~/.zshrc`:
+
+```sh
+alias puck=~/Projects/jsayles/MeetingPuck/puck.py
+```
+
+`uv run puck ...` also works from inside the project.
 
 Dev checks:
 
 ```sh
 uv run ruff format . && uv run ruff check . && uv run pytest
 ```
+
+### Recording a meeting
+
+`./puck.py record` runs fully offline once `setup` has downloaded the models.
+
+- **Ring:** green with a bright arc pointing at whoever is talking. All red while muted.
+- **Mute:** the space bar or the puck's mute button. Both use the chip's hardware mute, so the mics really go silent, and both stay in sync. While recording, the app owns the button. On exit it hands the button back to the firmware.
+- **Stop:** `q` or Ctrl-C. The transcript is written line by line as you go, so even a crash keeps what was said.
+- **Transcript:** each line has a timestamp and a seat label such as `Seat A (~45°)`. Seats come from the direction of the voice, not from who is speaking. Muted stretches show as `*[paused 3m 12s]*`.
+
+How it works: the XVF3800 does the audio processing and direction finding. Silero VAD decides where speech starts and stops (a guided test showed the chip's own speech signals also fire on typing and tapping). Parakeet TDT 0.6B v3 transcribes each segment on the CPU, about 30 times faster than real time on an M2 Max.
 
 ### Microphone permission
 

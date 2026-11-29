@@ -12,6 +12,7 @@ Only the commands this project uses are listed. Add more from
 
 from __future__ import annotations
 
+import errno
 import struct
 import time
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ PID = 0x001A
 _STATUS_OK = 0
 _STATUS_RETRY = 64
 _MAX_RETRIES = 100
+_IO_RETRIES = 3
 _TIMEOUT_MS = 1000
 
 _REQ_IN = usb.util.CTRL_IN | usb.util.CTRL_TYPE_VENDOR | usb.util.CTRL_RECIPIENT_DEVICE
@@ -94,6 +96,7 @@ def reply_length(cmd: Command) -> int:
 class XVF3800:
     def __init__(self, dev: usb.core.Device):
         self.dev = dev
+        self.io_errors = 0  # transient USB errors that a retry recovered from
 
     @classmethod
     def open(cls) -> XVF3800:
@@ -124,9 +127,7 @@ class XVF3800:
             raise ValueError(f"{name} is write-only")
         length = reply_length(cmd)
         for _ in range(_MAX_RETRIES):
-            reply = bytes(
-                self.dev.ctrl_transfer(_REQ_IN, 0, 0x80 | cmd.cmdid, cmd.resid, length, _TIMEOUT_MS)
-            )
+            reply = bytes(self._transfer(_REQ_IN, 0x80 | cmd.cmdid, cmd.resid, length))
             status = reply[0]
             if status == _STATUS_OK:
                 return decode(cmd, reply[1:])
@@ -139,7 +140,24 @@ class XVF3800:
         cmd = COMMANDS[name]
         if cmd.access == "ro":
             raise ValueError(f"{name} is read-only")
-        self.dev.ctrl_transfer(_REQ_OUT, 0, cmd.cmdid, cmd.resid, encode(cmd, values), _TIMEOUT_MS)
+        self._transfer(_REQ_OUT, cmd.cmdid, cmd.resid, encode(cmd, values))
+
+    def _transfer(self, request_type: int, value: int, index: int, data_or_length):
+        """One control transfer, retried on a transient USB I/O error.
+
+        Seen once on 2026-11-29: a single read failed with LIBUSB_ERROR_IO while
+        audio streamed, and the device kept working. Retrying covers that.
+        """
+        for attempt in range(_IO_RETRIES + 1):
+            try:
+                return self.dev.ctrl_transfer(
+                    request_type, 0, value, index, data_or_length, _TIMEOUT_MS
+                )
+            except usb.core.USBError as e:
+                if e.errno != errno.EIO or attempt == _IO_RETRIES:
+                    raise
+                self.io_errors += 1
+                time.sleep(0.02)
 
     # Helpers
 

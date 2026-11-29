@@ -6,6 +6,7 @@ import argparse
 from pathlib import Path
 
 from meeting_puck import xvf
+from meeting_puck.models import ModelMissing
 
 
 def _parse_number(text: str) -> int | float:
@@ -36,8 +37,26 @@ def cmd_spike(args: argparse.Namespace) -> None:
     spike.run(seconds=args.seconds, out_dir=args.out, mute_test=args.mute_test)
 
 
+def cmd_setup(args: argparse.Namespace) -> None:
+    from meeting_puck import models
+
+    models.setup(models.ALL if not args.vad_only else (models.SILERO_VAD,))
+
+
+def cmd_record(args: argparse.Namespace) -> None:
+    from meeting_puck import session
+
+    session.run(out_dir=args.out, keep_audio=args.keep_audio, max_seconds=args.seconds)
+
+
+def cmd_vadtest(args: argparse.Namespace) -> None:
+    from meeting_puck import vadtest
+
+    vadtest.run(out_dir=args.out, music=not args.no_music, scale=args.scale)
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="puck", description="Meeting Puck")
+    parser = argparse.ArgumentParser(prog="puck.py", description="Meeting Puck")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("ctl", help="read or write one XVF3800 control value")
@@ -55,10 +74,26 @@ def main() -> None:
     )
     p.set_defaults(func=cmd_spike)
 
+    p = sub.add_parser("setup", help="download the local models into models/ (once)")
+    p.add_argument("--vad-only", action="store_true", help="only the small Silero VAD model")
+    p.set_defaults(func=cmd_setup)
+
+    p = sub.add_parser("record", help="record a meeting to a Markdown transcript")
+    p.add_argument("--out", type=Path, default=Path("."), help="folder for the transcript")
+    p.add_argument("--keep-audio", action="store_true", help="also save a WAV beside it")
+    p.add_argument("--seconds", type=float, default=None, help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_record)
+
+    p = sub.add_parser("vadtest", help="guided test of the chip's speech detection")
+    p.add_argument("--out", type=Path, default=Path("recordings"))
+    p.add_argument("--no-music", action="store_true", help="skip the music phase")
+    p.add_argument("--scale", type=float, default=1.0, help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_vadtest)
+
     args = parser.parse_args()
     try:
         args.func(args)
-    except xvf.DeviceNotFound as e:
+    except (xvf.DeviceNotFound, ModelMissing) as e:
         raise SystemExit(str(e)) from None
     except KeyboardInterrupt:
         raise SystemExit(130) from None

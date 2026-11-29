@@ -18,3 +18,5 @@ transcripts/
 
 # macOS
 .DS_Store
+*Meeting.md
+*Meeting [0-9]*.md

@@ -1,0 +1,263 @@
+"""`puck record`: one meeting session.
+
+Threads:
+  - audio callback: copies the transcription channel into a queue, nothing else
+  - main loop (this module): owns all USB control traffic (DoA, mute, button,
+    LEDs), reads keys, feeds the segmenter, draws the status line
+  - worker: transcribes finished segments and writes the Markdown, in order
+
+Time is the audio clock: seconds of audio received since the session started.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import queue
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import sounddevice as sd
+import soundfile as sf
+import usb.core
+
+from meeting_puck import audio
+from meeting_puck.keys import Keys
+from meeting_puck.leds import Leds
+from meeting_puck.models import PARAKEET, SILERO_VAD, require
+from meeting_puck.mute import MuteController
+from meeting_puck.seats import SeatMap
+from meeting_puck.segmenter import Segment, Segmenter
+from meeting_puck.writer import TranscriptWriter, hms, human, transcript_path
+from meeting_puck.xvf import XVF3800
+
+TICK_S = 0.05  # main loop: button and keys every tick
+DOA_EVERY = 2  # DoA every 2nd tick (10 Hz)
+REFRESH_EVERY = 10  # re-read the mute line every 10th tick
+STATUS_EVERY_S = 0.5
+PAUSE_SETTLE_S = 1.2  # wait for pre-mute speech to leave the segmenter
+
+
+@dataclass
+class _Line:
+    segment: Segment
+    angles: list[float]
+
+
+@dataclass
+class _Pause:
+    seconds: float
+
+
+class _Console:
+    """Transcript lines scroll up; one status line stays at the bottom."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.status = ""
+
+    def line(self, text: str) -> None:
+        with self.lock:
+            print(f"\r\033[K{text}\n{self.status}", end="", flush=True)
+
+    def set_status(self, text: str) -> None:
+        with self.lock:
+            self.status = text
+            print(f"\r\033[K{text}", end="", flush=True)
+
+
+def run(out_dir: Path, keep_audio: bool, max_seconds: float | None = None) -> None:
+    require(SILERO_VAD)
+    require(PARAKEET)
+
+    xvf = XVF3800.open()
+    firmware = xvf.version()
+    device_index = audio.find_input()
+
+    print("Loading Parakeet...", flush=True)
+    from meeting_puck.transcribe.parakeet import Parakeet
+
+    transcriber = Parakeet()
+    segmenter = Segmenter.silero(SILERO_VAD.path, audio.SAMPLE_RATE)
+    seats = SeatMap()
+
+    started = dt.datetime.now()
+    path = transcript_path(out_dir, started)
+    writer = TranscriptWriter(path, started, transcriber.name, f"reSpeaker XVF3800 (fw {firmware})")
+    wav = None
+    if keep_audio:
+        wav = sf.SoundFile(path.with_suffix(".wav"), "w", audio.SAMPLE_RATE, 1, subtype="PCM_16")
+
+    console = _Console()
+    work: queue.Queue = queue.Queue()
+    worker = threading.Thread(
+        target=_worker, args=(work, transcriber, seats, writer, console), daemon=True
+    )
+    worker.start()
+
+    blocks: queue.Queue = queue.Queue()
+    ch = audio.TRANSCRIBE_CHANNEL
+
+    def callback(indata, _frames, _time_info, _status):
+        blocks.put(indata[:, ch].copy())
+
+    mute = MuteController(xvf)
+    leds = Leds(xvf)
+    doa_log: deque[tuple[float, int, bool]] = deque(maxlen=1200)  # about 2 min at 10 Hz
+    frames = 0
+    mute_since: float | None = None
+    held_pauses: list[tuple[float, float]] = []  # (unmute time, paused seconds)
+    usb_failures = 0
+    last_status = 0.0
+    angle, speech = 0, False
+
+    print(f"Recording to {path}")
+    print("[space] mute/unmute   [q] stop   (the puck's button also mutes)\n")
+
+    def t_now() -> float:
+        return frames / audio.SAMPLE_RATE
+
+    def on_mute_change(now: float) -> None:
+        nonlocal mute_since
+        if mute.muted:
+            leds.muted()
+            mute_since = now
+            console.line(f"[{hms(now)}] muted")
+        else:
+            leds.recording()
+            if mute_since is not None:
+                held_pauses.append((now, now - mute_since))
+            mute_since = None
+            console.line(f"[{hms(now)}] recording")
+
+    try:
+        leds.start()
+        mute.start()
+        leds.recording()
+        with (
+            Keys() as keys,
+            sd.InputStream(
+                device=device_index,
+                channels=audio.CHANNELS,
+                samplerate=audio.SAMPLE_RATE,
+                dtype="float32",
+                callback=callback,
+            ),
+        ):
+            tick = 0
+            stop = False
+            while not stop:
+                time.sleep(TICK_S)
+                tick += 1
+
+                # Audio in, segments out.
+                chunks = []
+                while not blocks.empty():
+                    chunks.append(blocks.get_nowait())
+                if chunks:
+                    data = np.concatenate(chunks)
+                    if mute.muted:
+                        data = np.zeros_like(data)  # muted means nothing is kept
+                    frames += len(data)
+                    if wav is not None:
+                        wav.write(data)
+                    for seg in segmenter.feed(data):
+                        work.put(_Line(seg, _angles(doa_log, seg)))
+                now = t_now()
+
+                # Pause markers, once the speech before the mute is through.
+                while held_pauses and segmenter.processed >= held_pauses[0][0] + PAUSE_SETTLE_S:
+                    work.put(_Pause(held_pauses.pop(0)[1]))
+
+                # Keys.
+                for key in keys.read():
+                    if key == " ":
+                        mute.toggle()
+                        on_mute_change(now)
+                    elif key in ("q", "Q"):
+                        stop = True
+
+                # Puck: button, DoA, mute line.
+                try:
+                    was_muted = mute.muted
+                    if mute.poll_button():
+                        if mute.muted:
+                            segmenter.discard_recent()  # drop the button thump
+                        on_mute_change(now)
+                    if tick % DOA_EVERY == 0:
+                        angle, speech = xvf.doa()
+                        if not mute.muted:
+                            doa_log.append((now, angle, speech))
+                    if tick % REFRESH_EVERY == 0 and mute.refresh() != was_muted:
+                        on_mute_change(now)
+                except usb.core.USBError as e:
+                    usb_failures += 1
+                    console.line(f"[{hms(now)}] USB read failed ({e}), continuing")
+
+                if now - last_status >= STATUS_EVERY_S:
+                    last_status = now
+                    if mute.muted:
+                        status = f"MUTED  {hms(now)}  paused {human(now - (mute_since or now))}"
+                    else:
+                        talk = f"speech {angle:3d}°" if speech else "quiet"
+                        status = f"REC    {hms(now)}  {talk}"
+                    console.set_status(status)
+
+                if max_seconds is not None and now >= max_seconds:
+                    stop = True
+    except KeyboardInterrupt:
+        pass
+    finally:
+        now = t_now()
+        for seg in segmenter.flush():
+            work.put(_Line(seg, _angles(doa_log, seg)))
+        for _, seconds in held_pauses:
+            work.put(_Pause(seconds))
+        if mute_since is not None:
+            work.put(_Pause(now - mute_since))
+        work.put(None)
+        console.set_status("Finishing transcription...")
+        worker.join()
+        writer.close(duration=now, seats=seats.summary())
+        if wav is not None:
+            wav.close()
+        for step in (leds.stop, mute.stop):
+            try:
+                step()
+            except usb.core.USBError as e:
+                print(f"\nCould not restore the puck ({e}). Unplug and replug it.")
+        recovered = xvf.io_errors
+        xvf.close()
+
+    print(f"\r\033[KSaved {path} ({hms(now)})")
+    if wav is not None:
+        print(f"Audio {path.with_suffix('.wav')}")
+    if seats.seats:
+        print("Seats: " + ", ".join(s.label for s in seats.seats))
+    if recovered or usb_failures:
+        print(f"USB: {recovered} errors recovered by retry, {usb_failures} reads skipped")
+
+
+def _angles(doa_log, seg: Segment) -> list[float]:
+    """DoA readings during the segment where the chip also heard speech."""
+    return [a for t, a, sp in doa_log if seg.start <= t <= seg.end and sp]
+
+
+def _worker(work, transcriber, seats, writer, console) -> None:
+    while (item := work.get()) is not None:
+        try:
+            if isinstance(item, _Pause):
+                console.line(writer.paused(item.seconds))
+                continue
+            text = transcriber.transcribe(item.segment.samples, audio.SAMPLE_RATE)
+            if not text:
+                continue
+            seat = seats.assign(item.angles)
+            speaker = seat.label if seat else "Seat ?"
+            console.line(writer.line(item.segment.start, speaker, text))
+        except Exception as e:  # keep going; one bad segment must not end the meeting
+            where = hms(item.segment.start) if isinstance(item, _Line) else "?"
+            console.line(f"(segment at {where} failed: {e})")
