@@ -1,0 +1,199 @@
+# Meeting Puck
+
+A table-top meeting recorder. A Seeed ReSpeaker XVF3800 USB 4-Mic Array plugs into a Mac over USB. A Python app on the Mac records the processed audio, transcribes it locally (fully offline), and writes Markdown transcripts. The XMOS XVF3800 chip on the board does the audio processing (beamforming, echo cancellation, noise suppression, direction of arrival, voice activity, LED ring, mute).
+
+The app is not built yet. This README covers getting the puck ready.
+
+## Hardware
+
+- Seeed ReSpeaker XVF3800 USB 4-Mic Array with the XIAO ESP32-S3 attached, in the Seeed case.
+- V1 does not use the XIAO ESP32-S3. Leave its flash alone.
+
+### The two USB-C ports
+
+The puck has two USB-C ports. Only one is for the Mac.
+
+| Port | Where | Shows up on the Mac as |
+|---|---|---|
+| XMOS (use this one) | Next to the 3.5 mm headphone jack | `reSpeaker XVF3800 4-Mic Array`, Seeed Studio, vendor `0x2886` |
+| XIAO ESP32-S3 (not this one) | On the small XIAO module | `USB JTAG/serial debug unit`, Espressif, vendor `0x303a` |
+
+To see what is connected:
+
+```sh
+system_profiler SPUSBHostDataType
+```
+
+On current macOS, `system_profiler SPUSBDataType` prints nothing even when devices are attached. Use `SPUSBHostDataType`.
+
+## Flashing the USB firmware
+
+The puck needs Seeed's **USB** firmware, v2.1.1 or later. The XIAO bundle can ship with I2S firmware instead. With I2S firmware, nothing shows up on the Mac when you plug into the XMOS port, even with a good cable.
+
+v2.1.1 matters for this project: it is the first version that lets the Mac read the hardware mute button over USB (`GPI_READ_VALUES`, `GPI_EVENT_PENDING`, `MUTE_FUNCTION_ENABLE`).
+
+Flashing writes only the XMOS chip. It does not touch the XIAO. The board keeps a separate factory recovery image, which flashing does not overwrite, so Safe Mode is always available if something goes wrong.
+
+### 1. One-time setup
+
+Install `dfu-util` (the only tool this needs on the host):
+
+```sh
+brew install dfu-util
+```
+
+Get Seeed's repo, which holds the firmware files. Clone it rather than downloading single files with "Save as" from GitHub, which Seeed warns can corrupt them.
+
+```sh
+git clone --depth 1 https://github.com/respeaker/reSpeaker_XVF3800_USB_4MIC_ARRAY.git
+```
+
+The USB firmware is in `reSpeaker_XVF3800_USB_4MIC_ARRAY/xmos_firmwares/usb/`. Read its `readme.md` for the changelog. There are three builds:
+
+| File | Audio |
+|---|---|
+| `respeaker_xvf3800_usb_dfu_firmware_v2.1.1.bin` | 2 channels, 16 kHz. **Use this one.** |
+| `respeaker_xvf3800_usb_dfu_firmware_v2.1.1_48k2ch.bin` | 2 channels, 48 kHz |
+| `respeaker_xvf3800_usb_dfu_firmware_v2.1.1_16k6ch.bin` | 6 channels, 16 kHz (2 processed plus 4 raw mics) |
+
+The unlabeled file is not documented, but after flashing it the Mac reports 2 input channels at 16 kHz. Speech models want 16 kHz, so nothing needs resampling.
+
+### 2. Put the puck in Safe Mode
+
+1. Unplug the USB cable from the puck (the port next to the headphone jack). Leave the other end in the Mac. The puck goes dark.
+2. Press and hold the **mute button**. It is the button that normally turns the ring dark and lights a red light in the middle.
+3. Keep holding it and plug the cable back in.
+4. The **red light in the middle blinks**. Let go of the button.
+
+A steady red light (with the ring dark) is normal mute, not Safe Mode. If you see that, you pressed the button too late. Unplug and try again, holding the button before the cable goes in.
+
+### 3. Check the Mac can see it
+
+```sh
+dfu-util -l
+```
+
+You should see three entries for `2886:001a`:
+
+```
+Found DFU: [2886:001a] ... alt=2, name="reSpeaker DFU DataPartition", ...
+Found DFU: [2886:001a] ... alt=1, name="reSpeaker DFU Upgrade", ...
+Found DFU: [2886:001a] ... alt=0, name="reSpeaker DFU Factory", ...
+```
+
+Flashing goes to `alt=1` ("Upgrade"). Leave `alt=0` ("Factory", the recovery image) and `alt=2` alone.
+
+### 4. Flash
+
+From the `xmos_firmwares/usb/` folder:
+
+```sh
+dfu-util -R -e -a 1 -D respeaker_xvf3800_usb_dfu_firmware_v2.1.1.bin
+```
+
+It takes under a minute. Do not unplug the puck while it runs. The `-R` flag restarts the puck when it finishes.
+
+Expected output ends with:
+
+```
+Download done.
+DFU state(7) = dfuMANIFEST, status(0) = No error condition is present
+DFU state(2) = dfuIDLE, status(0) = No error condition is present
+Done!
+Resetting USB to switch back to Run-Time mode
+```
+
+This warning is expected and harmless. Seeed's files do not include the optional DFU suffix:
+
+```
+dfu-util: Warning: Invalid DFU suffix signature
+```
+
+### 5. Check it worked
+
+The puck should appear as an audio input with 2 channels at 16 kHz:
+
+```sh
+system_profiler SPAudioDataType | grep -A6 reSpeaker
+```
+
+```
+reSpeaker XVF3800 4-Mic Array:
+  Input Channels: 2
+  Manufacturer: Seeed Studio
+  Output Channels: 2
+  Current SampleRate: 16000
+  Transport: USB
+```
+
+Read the firmware version. Use Seeed's Python host script (next section), since the prebuilt Mac binary is out of date:
+
+```sh
+uv run --no-project --python 3.15 --with pyusb --with libusb-package \
+  python -I reSpeaker_XVF3800_USB_4MIC_ARRAY/python_control/xvf_host.py VERSION
+```
+
+```
+VERSION: [2, 1, 1]
+```
+
+## Talking to the puck: `xvf_host`
+
+Seeed provides two host-control tools in their repo:
+
+- `host_control/mac_arm64/xvf_host`, a prebuilt binary. Its command list is **older than firmware v2.1.1**. It reads `VERSION` but does not know `DOA_VALUE`, `LED_RING_COLOR`, `MUTE_FUNCTION_ENABLE`, or LED mode 5.
+- `python_control/xvf_host.py`, which knows the full v2.1.1 command set. Use this one.
+
+The `uv run` line above runs the Python script in a throwaway environment, so nothing is installed on the host. `libusb-package` provides libusb, so Homebrew's libusb is not needed. `xvf_host.py -l` lists every command.
+
+Commands this project uses:
+
+| Command | Access | Meaning |
+|---|---|---|
+| `VERSION` | read | Firmware version, e.g. `[2, 1, 1]` |
+| `DOA_VALUE` | read | `[angle 0 to 359, speech detected 0 or 1]` |
+| `AEC_SPENERGY_VALUES` | read | Speech energy per beam. Above 0 means speech |
+| `AEC_AZIMUTH_VALUES` | read | Beam directions in radians |
+| `GPO_WRITE_VALUE 30 1` / `30 0` | write | Mute / unmute the mics at the chip (pin X0D30, also lights the red LED) |
+| `GPO_READ_VALUES` | read | Output pins X0D11, X0D30, X0D31, X0D33, X0D39. Index 1 is the mute line |
+| `GPI_READ_VALUES` | read | Input pins. Index 0 is the mute button (X1D09), 1 when released |
+| `GPI_EVENT_PENDING_ALL` | read | Read and clear button press events |
+| `MUTE_FUNCTION_ENABLE` | read/write | 1 = the button mutes by itself (default), 0 = the app handles it |
+| `LED_EFFECT` | read/write | 0 off, 1 breath, 2 rainbow, 3 single color, 4 DoA (default), 5 ring |
+| `LED_COLOR` | read/write | Color for single color mode, e.g. `0x00FF00` |
+| `LED_DOA_COLOR` | read/write | Base color and direction color for DoA mode |
+| `LED_RING_COLOR` | read/write | 12 colors, one per LED, for ring mode |
+| `SAVE_CONFIGURATION 1` / `CLEAR_CONFIGURATION 1` | write | Save settings to flash / restore defaults |
+
+Write values with `--values`, e.g. `xvf_host.py LED_COLOR --values 0x00FF00`.
+
+## Running it
+
+Everything Python lives in the project: `uv` creates `.venv/` from `pyproject.toml` and `uv.lock`. On the host you need only uv, Python 3.15 and (for flashing) dfu-util.
+
+```sh
+uv sync                       # create .venv and install dependencies
+scripts/fetch_vendor.sh       # clone Seeed's repo into vendor/ (firmware, reference tools)
+uv run puck ctl VERSION       # read any control value
+uv run puck ctl LED_COLOR 0x00FF00   # write one
+uv run puck spike             # record 30 s to recordings/, log DoA, VAD and mute
+uv run puck spike --mute-test # also mute from the Mac at 10 to 13 s
+```
+
+Dev checks:
+
+```sh
+uv run ruff format . && uv run ruff check . && uv run pytest
+```
+
+### Microphone permission
+
+macOS gives an app silence (all zeros, no error) until it has microphone permission. The first run from a new terminal app should ask. If the spike shows `level ... -120.0 dB` on both channels, open **System Settings > Privacy & Security > Microphone**, turn on the terminal app you run it from (Terminal, iTerm, Visual Studio Code), then quit and reopen that app.
+
+## Troubleshooting
+
+- **Audio is silent (-120 dB) but DoA works.** Microphone permission, see above.
+- **Nothing shows up on the Mac.** Check you are in the port next to the headphone jack. If you are, the puck is probably on I2S firmware: flash it (above).
+- **An Espressif device shows up.** You are in the XIAO port. Swap to the other one.
+- **Still nothing, in either port.** Try a cable you know carries data (some USB-C cables only charge), plugged straight into the Mac rather than a hub.
+- **`dfu-util -l` finds nothing.** The puck is not in Safe Mode. Redo step 2 and wait for the blinking red light.
