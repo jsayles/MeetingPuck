@@ -15,6 +15,7 @@ from meeting_puck.xvf import GPI_BUTTON_INDEX
 
 BUTTON_BIT = 1 << GPI_BUTTON_INDEX
 DEBOUNCE_S = 0.4
+SETTLE_S = 0.2  # the chip applies a mute write within about 15 ms
 
 
 class MuteController:
@@ -23,6 +24,7 @@ class MuteController:
         self.clock = clock
         self._saved_function: int | None = None
         self._last_toggle = -1e9
+        self._last_set = -1e9
         self._button_was_down = False
         self.muted = False
 
@@ -38,8 +40,11 @@ class MuteController:
             self.dev.write("MUTE_FUNCTION_ENABLE", self._saved_function)
 
     def set(self, muted: bool) -> None:
+        # Trust what we wrote. Measured 2026-11-29: an immediate read-back
+        # returned the old value 20/20 times and settled within 1 to 15 ms.
         self.dev.set_muted(muted)
-        self.muted = self.dev.is_muted()
+        self.muted = muted
+        self._last_set = self.clock()
 
     def toggle(self) -> bool:
         self._last_toggle = self.clock()
@@ -63,6 +68,10 @@ class MuteController:
         return False
 
     def refresh(self) -> bool:
-        """Re-read the mute line (the truth) in case something else changed it."""
-        self.muted = self.dev.is_muted()
+        """Re-read the mute line (the truth) in case something else changed it.
+
+        Skipped right after our own write, while the chip is still applying it.
+        """
+        if self.clock() - self._last_set >= SETTLE_S:
+            self.muted = self.dev.is_muted()
         return self.muted

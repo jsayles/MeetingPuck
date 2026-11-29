@@ -120,8 +120,14 @@ def run(out_dir: Path, keep_audio: bool, max_seconds: float | None = None) -> No
     def t_now() -> float:
         return frames / audio.SAMPLE_RATE
 
-    def on_mute_change(now: float) -> None:
-        nonlocal mute_since
+    shown_muted = False  # the state last announced (LEDs, console, pause clock)
+
+    def sync_mute(now: float) -> None:
+        """Act on a mute change. Does nothing if the state has not really changed."""
+        nonlocal mute_since, shown_muted
+        if mute.muted == shown_muted:
+            return
+        shown_muted = mute.muted
         if mute.muted:
             leds.muted()
             mute_since = now
@@ -176,23 +182,22 @@ def run(out_dir: Path, keep_audio: bool, max_seconds: float | None = None) -> No
                 for key in keys.read():
                     if key == " ":
                         mute.toggle()
-                        on_mute_change(now)
+                        sync_mute(now)
                     elif key in ("q", "Q"):
                         stop = True
 
                 # Puck: button, DoA, mute line.
                 try:
-                    was_muted = mute.muted
-                    if mute.poll_button():
-                        if mute.muted:
-                            segmenter.discard_recent()  # drop the button thump
-                        on_mute_change(now)
+                    if mute.poll_button() and mute.muted:
+                        segmenter.discard_recent()  # drop the button thump
+                    sync_mute(now)
                     if tick % DOA_EVERY == 0:
                         angle, speech = xvf.doa()
                         if not mute.muted:
                             doa_log.append((now, angle, speech))
-                    if tick % REFRESH_EVERY == 0 and mute.refresh() != was_muted:
-                        on_mute_change(now)
+                    if tick % REFRESH_EVERY == 0:
+                        mute.refresh()
+                        sync_mute(now)
                 except usb.core.USBError as e:
                     usb_failures += 1
                     console.line(f"[{hms(now)}] USB read failed ({e}), continuing")

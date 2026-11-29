@@ -69,3 +69,35 @@ def test_one_press_seen_twice_toggles_once():
     puck.button = False
     assert not m.poll_button()
     assert m.muted
+
+
+class LaggyPuck(FakePuck):
+    """Like the real chip: for about 15 ms after a write, reads return the old value."""
+
+    def __init__(self, clock):
+        super().__init__()
+        self.clock = clock
+        self.old, self.written_at = 0, -1e9
+
+    def set_muted(self, muted):
+        self.old, self.mute_line, self.written_at = self.mute_line, int(muted), self.clock()
+
+    def is_muted(self):
+        fresh = self.clock() - self.written_at >= 0.015
+        return bool(self.mute_line if fresh else self.old)
+
+
+def test_stale_read_back_does_not_flip_state():
+    clock = Clock()
+    puck = LaggyPuck(clock)
+    m = MuteController(puck, clock)
+    m.start()
+    clock.t += 1
+    assert m.toggle() is True  # space: mute
+    clock.t += 5
+    assert m.toggle() is False  # space: unmute
+    assert puck.is_muted()  # chip still reports the old value
+    clock.t += 0.05
+    assert m.refresh() is False  # inside the settle window: not re-read
+    clock.t += 1
+    assert m.refresh() is False  # after settling the chip agrees
