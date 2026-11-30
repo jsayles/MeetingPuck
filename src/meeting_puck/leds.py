@@ -1,45 +1,33 @@
-"""LED ring: red with a bright red LED toward the speaker while recording, blue breath when muted.
+"""LED ring: red while recording, with the chip pointing a bright red light at the speaker.
+
+Breathing blue while muted, dark when puck.py is not running.
 
 Red follows the "red means recording" convention. The chip's own red light in
 the middle (wired to the mute line) still means muted; we do not touch it.
 
-The firmware's DoA mode turns its whole ring off when nobody is talking, so a
-quiet room would look like nothing is recording. Instead we use ring mode (one
-color per LED) and draw the direction ourselves from the DoA angle the session
-already reads. On exit the colors are put back and the ring is turned off: a
-dark ring means nothing is recording. `--setup` saves that dark ring to the
-chip's flash (save_dark_default), so the puck is also dark after power-up.
+The chip does the pointing: while someone talks, the ring is in the firmware's
+own DoA mode. That mode turns the whole ring dark in silence, which would look
+like nothing is recording, so after HOLD_S of silence we switch to ring mode
+with every LED red, and back to DoA mode when speech starts. The app only picks
+between those two modes; it never works out a direction itself.
+
+On exit the colors are put back and the ring is turned off: a dark ring means
+nothing is recording. `--setup` saves that dark ring to the chip's flash
+(save_dark_default), so the puck is also dark after power-up.
 """
 
 from __future__ import annotations
 
-from meeting_puck.xvf import LED_BREATH, LED_OFF, LED_RING
+from meeting_puck.xvf import LED_BREATH, LED_DOA, LED_OFF, LED_RING
 
 LED_COUNT = 12
 RED_BASE = 0x60_00_00  # red ring: recording, always on
-DIRECTION = 0xFF_00_00  # bright red LED toward the speaker
+DIRECTION = 0xFF_00_00  # bright red light toward the speaker (drawn by the chip)
 BLUE = 0x00_00_FF  # breathing blue: muted
 BREATH_SPEED = 1  # slowest; the firmware default (8) reads as a flash
-HOLD_S = 1.0  # keep pointing this long after speech stops, so the LED does not flicker
+HOLD_S = 1.0  # silence before leaving DoA mode, so the ring does not flicker between words
 
-# Which LED faces DoA angle 0, and whether LED numbers run with the angle (+1) or against it (-1).
-LED_AT_ZERO = 0
-LED_STEP = 1
-
-_SAVED = ("LED_SPEED", "LED_COLOR", "LED_RING_COLOR")
-
-
-def led_for(angle: float) -> int:
-    """The LED facing a DoA angle in degrees."""
-    slot = round(angle / (360 / LED_COUNT)) % LED_COUNT
-    return (LED_AT_ZERO + LED_STEP * slot) % LED_COUNT
-
-
-def ring_colors(lit: int | None) -> list[int]:
-    colors = [RED_BASE] * LED_COUNT
-    if lit is not None:
-        colors[lit] = DIRECTION
-    return colors
+_SAVED = ("LED_SPEED", "LED_COLOR", "LED_DOA_COLOR", "LED_RING_COLOR")
 
 
 class Leds:
@@ -47,44 +35,46 @@ class Leds:
         self.dev = dev
         self._saved: dict[str, tuple] = {}
         self._state: str | None = None
-        self._lit: int | None = None
+        self._effect: int | None = None
         self._last_speech = float("-inf")
 
     def start(self) -> None:
         self._saved = {name: self.dev.read(name) for name in _SAVED}
 
+    def _set_effect(self, effect: int) -> None:
+        if effect != self._effect:
+            self.dev.write("LED_EFFECT", effect)
+            self._effect = effect
+
     def recording(self) -> None:
         if self._state != "recording":
-            self._lit = None
-            self.dev.write("LED_RING_COLOR", *ring_colors(None))
-            self.dev.write("LED_EFFECT", LED_RING)
+            self.dev.write("LED_DOA_COLOR", RED_BASE, DIRECTION)
+            self.dev.write("LED_RING_COLOR", *([RED_BASE] * LED_COUNT))
+            self._last_speech = float("-inf")
+            self._set_effect(LED_RING)
             self._state = "recording"
 
-    def point(self, angle: float, speech: bool, now: float) -> None:
-        """Light the LED toward the speaker; plain red once the room has been quiet for HOLD_S."""
+    def speech(self, speaking: bool, now: float) -> None:
+        """Chip's DoA mode while someone talks; plain red after HOLD_S of silence."""
         if self._state != "recording":
             return
-        if speech:
+        if speaking:
             self._last_speech = now
-            lit = led_for(angle)
-        elif now - self._last_speech < HOLD_S:
-            lit = self._lit
-        else:
-            lit = None
-        if lit != self._lit:
-            self.dev.write("LED_RING_COLOR", *ring_colors(lit))
-            self._lit = lit
+            self._set_effect(LED_DOA)
+        elif now - self._last_speech >= HOLD_S:
+            self._set_effect(LED_RING)
 
     def muted(self) -> None:
         if self._state != "muted":
             self.dev.write("LED_COLOR", BLUE)
             self.dev.write("LED_SPEED", BREATH_SPEED)
-            self.dev.write("LED_EFFECT", LED_BREATH)
+            self._set_effect(LED_BREATH)
             self._state = "muted"
 
     def stop(self) -> None:
         """Ring off (not recording), then put the colors back."""
         self.dev.write("LED_EFFECT", LED_OFF)
+        self._effect = LED_OFF
         for name, values in self._saved.items():
             self.dev.write(name, *values)
 

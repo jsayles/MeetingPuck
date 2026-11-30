@@ -2,6 +2,15 @@
 
 Table-top meeting recorder: ReSpeaker XVF3800 puck over USB, Python app on the Mac, fully offline transcription to Markdown. Start with README.md.
 
+## THE CHIP DOES IT FIRST (read before touching anything the XVF3800 does)
+
+**The XVF3800 is the product. Let the chip do everything it already does: beamforming, direction of arrival, the LED direction ring, mute, the button. The app only sets the chip's own settings and picks between its built-in modes.**
+
+- **THINK TWICE, THEN ASK, before moving any chip function into software.** Re-doing in Python what the firmware already does (computing a direction, drawing the ring LED by LED, replacing a firmware mode) needs the user's explicit go-ahead, stated as such, with the trade-off spelled out: "this takes X away from the chip".
+- **A question is not a change request.** "Can we...?", "What would it take...?", "Is it possible...?" are questions about capabilities. Answer them. Do not implement until the user says to.
+- If a chip mode almost does what is wanted, prefer switching between chip modes or setting chip parameters over replacing the mode.
+- Lesson learned (2026-11-30): to keep the ring lit in silence, the app took over drawing the direction light from `DOA_VALUE`. It pointed the wrong way where the firmware's own DoA ring had worked. The fix was to give the pointing back to the chip and only switch modes around it.
+
 ## Rules
 
 - **`./puck.py` has no subcommands:** `./puck.py [TITLE WORDS...] [options]` starts a session; everything else is an option.

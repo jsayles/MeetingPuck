@@ -1,8 +1,8 @@
 import pytest
 
 from meeting_puck import leds
-from meeting_puck.leds import DIRECTION, RED_BASE, Leds, NotIdle, led_for, save_dark_default
-from meeting_puck.xvf import LED_BREATH, LED_OFF, LED_RING
+from meeting_puck.leds import DIRECTION, RED_BASE, Leds, NotIdle, save_dark_default
+from meeting_puck.xvf import LED_BREATH, LED_DOA, LED_OFF, LED_RING
 
 
 class FakeDev:
@@ -11,6 +11,7 @@ class FakeDev:
             "LED_EFFECT": (4,),
             "LED_SPEED": (8,),
             "LED_COLOR": (0,),
+            "LED_DOA_COLOR": (0x002040, 0x00C066),
             "LED_RING_COLOR": (0,) * 12,
         }
         self.writes = []
@@ -23,34 +24,28 @@ class FakeDev:
         self.regs[name] = values
 
 
-def test_led_for_wraps_and_rounds():
-    assert led_for(0) == leds.LED_AT_ZERO
-    assert led_for(359) == led_for(0)
-    assert len({led_for(a) for a in range(0, 360, 30)}) == 12
-
-
-def test_ring_stays_red_when_quiet():
+def test_chip_points_while_talking_and_ring_stays_red_when_quiet():
     dev = FakeDev()
     ring = Leds(dev)
     ring.start()
     ring.recording()
     assert dev.regs["LED_EFFECT"] == (LED_RING,)
     assert dev.regs["LED_RING_COLOR"] == (RED_BASE,) * 12
+    assert dev.regs["LED_DOA_COLOR"] == (RED_BASE, DIRECTION)
 
-    ring.point(90, True, now=10.0)
-    lit = led_for(90)
-    assert dev.regs["LED_RING_COLOR"][lit] == DIRECTION
-    assert dev.regs["LED_RING_COLOR"].count(RED_BASE) == 11
+    ring.speech(True, now=10.0)  # the chip's own DoA mode does the pointing
+    assert dev.regs["LED_EFFECT"] == (LED_DOA,)
 
     n = len(dev.writes)
-    ring.point(0, False, now=10.5)  # within the hold: no change, no USB write
+    ring.speech(True, now=10.1)  # no change, no USB write
+    ring.speech(False, now=10.5)  # within the hold
     assert len(dev.writes) == n
 
-    ring.point(0, False, now=11.5)  # quiet: back to all red, never dark
-    assert dev.regs["LED_RING_COLOR"] == (RED_BASE,) * 12
+    ring.speech(False, now=11.5)  # quiet: all red, never dark
+    assert dev.regs["LED_EFFECT"] == (LED_RING,)
 
 
-def test_muted_breathes_slowly_and_ignores_direction():
+def test_muted_breathes_slowly_and_ignores_speech():
     dev = FakeDev()
     ring = Leds(dev)
     ring.start()
@@ -58,7 +53,7 @@ def test_muted_breathes_slowly_and_ignores_direction():
     assert dev.regs["LED_EFFECT"] == (LED_BREATH,)
     assert dev.regs["LED_SPEED"] == (leds.BREATH_SPEED,)
     n = len(dev.writes)
-    ring.point(90, True, now=1.0)
+    ring.speech(True, now=1.0)
     assert len(dev.writes) == n
 
 
@@ -68,7 +63,7 @@ def test_stop_turns_ring_off_and_restores_colors():
     ring = Leds(dev)
     ring.start()
     ring.recording()
-    ring.point(90, True, now=1.0)
+    ring.speech(True, now=1.0)
     ring.muted()
     ring.stop()
     assert dev.regs == before | {"LED_EFFECT": (LED_OFF,)}

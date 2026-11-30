@@ -307,7 +307,7 @@ def run(
                         angle, speech = xvf.doa()
                         if not mute.muted:
                             doa_log.append((now, angle, speech))
-                            leds.point(angle, speech, now)
+                            leds.speech(speech, now)
                     if tick % REFRESH_EVERY == 0:
                         mute.refresh()
                         sync_mute(now)
