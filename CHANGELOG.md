@@ -6,6 +6,8 @@ Each release is a `vX.Y.Z` git tag with a GitHub release whose notes are that ve
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
 ### Changed
 
 - Ring colors: recording is now a red ring with a brighter red light toward the speaker (red means recording), and muted is a slow breathing blue ring instead of solid red. The red ring stays on when nobody is talking (the firmware's direction mode went dark). The chip's own red mute light in the middle is unchanged.
@@ -38,6 +40,7 @@ First release: a table-top meeting recorder that turns a ReSpeaker XVF3800 puck 
 - Markdown transcript with frontmatter (title, local date and time zone, duration, model, device, speakers), pause markers and notes, written line by line so a crash keeps what was said.
 - README guide to flashing the puck's USB firmware and checking it with `xvf_host.py`.
 
-[Unreleased]: https://github.com/jsayles/MeetingPuck/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/jsayles/MeetingPuck/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/jsayles/MeetingPuck/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/jsayles/MeetingPuck/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/jsayles/MeetingPuck/releases/tag/v0.1.0
