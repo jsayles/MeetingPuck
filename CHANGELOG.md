@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes to Meeting Puck. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
+
+Each release is a `vX.Y.Z` git tag with a GitHub release whose notes are that version's section below. Until 1.0.0, a minor version (0.2.0) may change commands, options, `puck.toml` keys or the transcript format; a patch version (0.1.1) only fixes things.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-11-30
+
+First release: a table-top meeting recorder that turns a ReSpeaker XVF3800 puck into offline Markdown transcripts on a Mac.
+
+### Added
+
+- `./puck.py [title words]`: record a meeting to `recordings/YYYYMMDD_HHMM[_title].md`, fully offline. Starts muted; space or the puck's button mutes and unmutes through the chip's hardware mute, and the ring shows red when muted and points at whoever is talking.
+- Transcription with Parakeet TDT 0.6B v3. The default backend runs it on the Apple GPU through MLX (about 98 times real time on an M2 Max); the `onnx` backend runs the int8 model on the CPU through sherpa-onnx (about 41 times with 6 threads). Silero VAD cuts the speech into segments.
+- Speaker labels by voice (NeMo TitaNet voiceprints, computed while Parakeet transcribes), with direction of arrival as the fallback for short remarks. Names are learned during introductions ("I'm Jacob"), spelled from `names.txt`, and the speaker list closes when introductions end, so strangers show as `Speaker ?`.
+- vi-style command line while recording: `:s<N> <name>` names a speaker, `:sm<A> <B>` merges two, `:sls` lists them, `:note <text>` adds a timestamped note, `:q` stops, `:h` shows help.
+- Options: `--setup`, `--out`, `--keep-audio` (WAV beside the transcript), `--speakers`, `--max-seconds`. Every option, key and command is in `-h` and README.md.
+- `puck.toml`, written once by `--setup` and edited by hand after that: backend, ONNX threads (picked for the Mac) and provider (`cpu` or experimental `coreml`), longest segment, voiceprint threads.
+- `--setup` downloads only the models the configured backend needs into `models/`; everything else lives in the project's `.venv`.
+- Markdown transcript with frontmatter (title, local date and time zone, duration, model, device, speakers), pause markers and notes, written line by line so a crash keeps what was said.
+- README guide to flashing the puck's USB firmware and checking it with `xvf_host.py`.
+
+[Unreleased]: https://github.com/jsayles/MeetingPuck/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/jsayles/MeetingPuck/releases/tag/v0.1.0

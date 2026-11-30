@@ -15,6 +15,16 @@ Table-top meeting recorder: ReSpeaker XVF3800 puck over USB, Python app on the M
 - Never commit meeting content: transcripts, WAVs, `recordings/`, `names.txt`. Check `git status --short` before every commit.
 - Everything installs inside the project (uv `.venv/`, `models/`, `vendor/`). Prefer wheels that bundle native libraries over host installs.
 - Label theories as theories, separate from confirmed facts. Try the obvious and documented fixes first.
+- **Every user-visible change gets a line under `## [Unreleased]` in CHANGELOG.md** (Added / Changed / Fixed / Removed), in the same commit.
+
+## Releases
+
+Semantic versioning; the version lives only in `pyproject.toml`. To release X.Y.Z (ask first):
+
+1. Rename `[Unreleased]` to `[X.Y.Z] - YYYY-MM-DD`, add a fresh empty `[Unreleased]`, update the compare links at the bottom.
+2. Set `version = "X.Y.Z"` in `pyproject.toml`, run `uv lock`, then the dev checks.
+3. Commit `Release X.Y.Z`, tag `vX.Y.Z`, push with the tag.
+4. `gh release create vX.Y.Z --title "X.Y.Z" --notes-file <that version's CHANGELOG section>`.
 
 ## Dev
 
