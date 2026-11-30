@@ -6,6 +6,10 @@ Each release is a `vX.Y.Z` git tag with a GitHub release whose notes are that ve
 
 ## [Unreleased]
 
+### Fixed
+
+- A short introduction ("This is Jacob.") was labelled `Speaker ?` and its name lost. It now names a speaker, and that person's next longer remark gives them a voiceprint.
+
 ## [0.1.1] - 2026-11-30
 
 ### Added

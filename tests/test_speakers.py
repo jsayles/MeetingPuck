@@ -157,3 +157,54 @@ def test_short_segment_has_no_voiceprint():
     calls = []
     m = SpeakerMap(lambda s, sr: calls.append(1) or fake_embed(s, sr))
     assert m.voiceprint(clip("alice", 0.5), SR) is None and not calls
+
+
+def test_introduce_names_a_placeholder():
+    m = SpeakerMap(fake_embed)
+    a = m.introduce("Jacob", 4, [])
+    assert a.speaker.number == 1 and a.label == "Jacob" and a.how == "named"
+    assert a.speaker.centroid is None
+
+
+def test_introduce_respects_closed_roster_and_cap():
+    m = SpeakerMap(fake_embed, open=False)
+    assert m.introduce("Jacob", 4, []).speaker is None and not m.speakers
+    m = SpeakerMap(fake_embed, max_speakers=1)
+    m.assign(clip("alice"), SR, 0, [200])
+    assert m.introduce("Jacob", 4, []).speaker is None and len(m.speakers) == 1
+
+
+def test_short_intro_then_long_line_is_one_speaker():
+    """The 2026-11-30 bug: "This is Jacob." (short, no direction), then a long line."""
+    m = SpeakerMap(fake_embed)
+    m.introduce("Jacob", 4, [])
+    a = m.assign(clip("alice"), SR, 7, [181])
+    assert a.label == "Jacob (~181°)" and a.speaker.number == 1
+    assert a.speaker.centroid is not None and len(m.speakers) == 1
+
+
+def test_placeholder_adopts_same_direction_only():
+    m = SpeakerMap(fake_embed)
+    m.introduce("Jacob", 0, [200])
+    assert m.assign(clip("alice"), SR, 30, [210]).label == "Jacob (~210°)"
+    m = SpeakerMap(fake_embed)
+    m.introduce("Jacob", 0, [200])
+    a = m.assign(clip("alice"), SR, 1, [90])
+    assert a.label == "Speaker 2 (~90°)" and m.get(1).centroid is None
+
+
+def test_placeholder_without_direction_adopts_only_soon():
+    m = SpeakerMap(fake_embed)
+    m.introduce("Jacob", 0, [])
+    assert m.assign(clip("alice"), SR, 3, []).label == "Jacob"
+    m = SpeakerMap(fake_embed)
+    m.introduce("Jacob", 0, [])
+    assert m.assign(clip("alice"), SR, 15, []).label == "Speaker 2"
+
+
+def test_known_voice_beats_placeholder():
+    m = SpeakerMap(fake_embed)
+    m.assign(clip("alice"), SR, 0, [200])
+    m.introduce("Katie", 1, [200])  # e.g. a short intro whose direction was off
+    a = m.assign(clip("alice"), SR, 2, [200])
+    assert a.speaker.number == 1 and a.how == "voice"

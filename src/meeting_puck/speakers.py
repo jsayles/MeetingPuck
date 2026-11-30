@@ -18,6 +18,14 @@ speakers are guessed, a good match goes to the closest person, and a poor match
 (below CLOSED_FLOOR) is "Speaker ?" so a stranger's words are never pinned on
 someone at the table. A next-room voice in an open-roster test (2026-11-29)
 matched itself at only 0.25 to 0.41, which made six speakers out of one reader.
+
+A short introduction ("This is Jacob.", under MIN_VOICE_S) has no voiceprint, so
+it cannot be matched by voice. If it also matches nobody by direction, introduce()
+makes a named placeholder: a speaker with no voiceprint yet. The next new voice
+from the same direction (or, when either direction is unknown, within ADOPT_S
+seconds) becomes that placeholder instead of a new speaker. Known risk: if the
+introduction had no direction and someone else speaks next, within ADOPT_S, that
+person gets the name. :sN and :sm fix it.
 """
 
 from __future__ import annotations
@@ -34,6 +42,7 @@ MATCH = 0.5  # cosine similarity to a speaker's average voiceprint
 CLOSED_FLOOR = 0.4  # roster closed: below this, "Speaker ?" rather than a forced match
 MIN_VOICE_S = 1.5  # shorter segments use direction instead
 NEAR_DEGREES = 35.0
+ADOPT_S = 10.0  # no direction: a placeholder takes a new voice heard this soon (first guess)
 
 
 def circular_mean(angles: list[float]) -> float | None:
@@ -133,6 +142,7 @@ class SpeakerMap:
     min_voice_s: float = MIN_VOICE_S
     near_degrees: float = NEAR_DEGREES
     closed_floor: float = CLOSED_FLOOR
+    adopt_s: float = ADOPT_S
     max_speakers: int | None = None  # optional cap while the roster is open
     open: bool = True  # new voices may become new speakers
     speakers: list[Speaker] = field(default_factory=list)
@@ -192,15 +202,37 @@ class SpeakerMap:
         with self._lock:
             return self._assign(voice, t, circular_mean(angles))
 
+    def introduce(self, name: str, t: float, angles: list[float]) -> Assignment:
+        """A named speaker from a remark too short for a voiceprint (see module doc)."""
+        angle = circular_mean(angles)
+        with self._lock:
+            if not self.accepting:
+                return Assignment(None, angle, "unknown")
+            speaker = Speaker(self._next_number, name=name, last_angle=angle, last_t=t)
+            self._next_number += 1
+            self.speakers.append(speaker)
+            return Assignment(speaker, angle, "named")
+
     def _assign(self, voice: np.ndarray | None, t: float, angle: float | None) -> Assignment:
-        result = self._by_voice(voice, angle) if voice is not None else self._by_direction(angle)
+        result = self._by_voice(voice, angle, t) if voice is not None else self._by_direction(angle)
         if result.speaker is not None:
             result.speaker.last_t = t
             if angle is not None:
                 result.speaker.last_angle = angle
         return result
 
-    def _by_voice(self, v: np.ndarray, angle: float | None) -> Assignment:
+    def _placeholder(self, angle: float | None, t: float) -> Speaker | None:
+        """The most recent named speaker with no voiceprint that this voice could be."""
+
+        def fits(s: Speaker) -> bool:
+            if angle is not None and s.last_angle is not None:
+                return angle_diff(s.last_angle, angle) <= self.near_degrees
+            return t - s.last_t <= self.adopt_s
+
+        waiting = [s for s in self.speakers if s.centroid is None and fits(s)]
+        return max(waiting, key=lambda s: s.last_t) if waiting else None
+
+    def _by_voice(self, v: np.ndarray, angle: float | None, t: float) -> Assignment:
         known = [s for s in self.speakers if s.centroid is not None]
         best, nearest = None, None
         if known:
@@ -216,6 +248,9 @@ class SpeakerMap:
             if nearest is not None and best >= self.closed_floor:
                 return Assignment(nearest, angle, "closest voice", best)
             return Assignment(None, angle, "no match", best)
+        if (waiting := self._placeholder(angle, t)) is not None:
+            waiting.add_voice(v)
+            return Assignment(waiting, angle, "new voice", best)
         speaker = Speaker(self._next_number)
         self._next_number += 1
         speaker.add_voice(v)

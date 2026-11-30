@@ -430,10 +430,17 @@ def _work_loop(work, transcriber, speakers, writer, console, intro, known, clock
                 continue
             speakers.open = intro.is_set()  # the roster is open only during introductions
             who = speakers.assign_voice(voice.result(), seg.start, item.angles)
-            if intro.is_set() and who.speaker is not None and (heard := extract_name(text)):
+            heard = extract_name(text) if intro.is_set() else None
+            when = hms(clock.rel(seg.start))
+            if heard and who.speaker is None:
+                # Too short for a voiceprint and nobody near: a named placeholder.
+                name = known.snap(heard)
+                who = speakers.introduce(name, seg.start, item.angles)
+                if who.speaker is not None:
+                    console.line(f"[{when}] {who.speaker.default_label} is {name}")
+            elif heard:
                 name = known.snap(heard)
                 if name != who.speaker.name and who.speaker.rename(name):
-                    when = hms(clock.rel(seg.start))
                     console.line(f"[{when}] {who.speaker.default_label} is {name}")
             plain = writer.line(clock.rel(seg.start), who.label, text)
             console.line(f"{plain}   ({who.detail})")
