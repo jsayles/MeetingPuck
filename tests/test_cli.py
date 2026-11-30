@@ -78,3 +78,12 @@ def test_readme_documents_everything_in_help():
     for syntax, _ in COMMAND_HELP:
         base = re.match(r":\w+", syntax).group(0)
         assert f"`{base}" in readme, f"{syntax} missing from README"
+
+
+def test_version(capsys):
+    from importlib.metadata import version
+
+    with pytest.raises(SystemExit) as e:
+        parse("-v")
+    assert e.value.code == 0
+    assert capsys.readouterr().out.strip() == f"puck.py {version('meeting-puck')}"

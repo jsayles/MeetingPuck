@@ -9,6 +9,7 @@ commands.py. README.md documents the same list.
 from __future__ import annotations
 
 import argparse
+from importlib.metadata import version
 from pathlib import Path
 
 from meeting_puck import config, xvf
@@ -53,6 +54,13 @@ def build_parser() -> argparse.ArgumentParser:
         "title",
         nargs="*",
         help="optional meeting title, added to the file name (e.g. weekly meeting)",
+    )
+    p.add_argument(
+        "-v",
+        "--version",
+        action="version",
+        version=f"%(prog)s {version('meeting-puck')}",
+        help="show the version and exit",
     )
     p.add_argument(
         "-s",

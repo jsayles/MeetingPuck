@@ -213,6 +213,7 @@ Every option has a `--long-form` and a short form made of its initials (`--keep-
 | Short | Long | Default | Meaning |
 |---|---|---|---|
 | `-h` | `--help` | | Show every option, key and `:` command, with examples. |
+| `-v` | `--version` | | Show the version (from `pyproject.toml`) and exit. Changes per version are in [CHANGELOG.md](CHANGELOG.md). |
 | `-s` | `--setup` | | Write `puck.toml` if it is missing (see [Configuration](#configuration-pucktoml)), then download the models its backend needs into `models/` and exit: Silero VAD, TitaNet large, and Parakeet TDT 0.6B v3 for the chosen backend (MLX, about 2.5 GB, or ONNX int8, about 490 MB). Skips models already there and never overwrites `puck.toml`. Needs the network; nothing else does. Use it on its own. |
 | `-o DIR` | `--out DIR` | `recordings` | Folder for the transcript. |
 | `-ka` | `--keep-audio` | off | Also save the audio as a WAV with the same name as the transcript (16 kHz mono). |

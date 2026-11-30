@@ -6,6 +6,10 @@ Each release is a `vX.Y.Z` git tag with a GitHub release whose notes are that ve
 
 ## [Unreleased]
 
+### Added
+
+- `--version` (`-v`) shows the version and exits.
+
 ## [0.1.0] - 2026-11-30
 
 First release: a table-top meeting recorder that turns a ReSpeaker XVF3800 puck into offline Markdown transcripts on a Mac.
