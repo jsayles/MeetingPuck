@@ -1,10 +1,11 @@
 """Vi-style command line while recording: `:` opens it, Enter runs, Esc cancels.
 
-Recording keeps going while you type. Commands:
+Recording keeps going while you type. Speaker commands all start with `s`:
   :s2 Katie      name Speaker 2 (any name, several words fine)
-  :m3 1          merge Speaker 3 into Speaker 1 (same person, split by mistake)
+  :sm3 1         merge Speaker 3 into Speaker 1 (same person, split by mistake)
+  :sls           list the speakers
+Other commands:
   :note <text>   add a timestamped note to the transcript
-  :ls            list the speakers
   :q             stop recording
   :h             help
 """
@@ -19,7 +20,7 @@ ENTER = ("\r", "\n")
 BACKSPACE = ("\x7f", "\x08")
 
 HELP = (
-    ":s<N> <name> name   :m<A> <B> merge A into B   :note <text>   :ls speakers   :q stop   "
+    ":s<N> <name> name   :sm<A> <B> merge A into B   :sls speakers   :note <text>   :q stop   "
     ":h help   (Esc cancels)"
 )
 
@@ -38,15 +39,15 @@ def parse(line: str) -> Command:
         return Command("name", int(m.group(1)), text=m.group(2).strip())
     if re.fullmatch(r"s\s*\d+", line):
         return Command("error", text="Give a name, e.g. :s2 Katie")
-    if m := re.fullmatch(r"m\s*(\d+)\s+(\d+)", line):
+    if m := re.fullmatch(r"sm\s*(\d+)\s+(\d+)", line):
         return Command("merge", int(m.group(1)), target=int(m.group(2)))
-    if re.fullmatch(r"m\s*\d+", line):
-        return Command("error", text="Say which speaker to merge into, e.g. :m3 1")
+    if re.fullmatch(r"sm\s*\d+", line):
+        return Command("error", text="Say which speaker to merge into, e.g. :sm3 1")
     if m := re.fullmatch(r"note\s+(\S.*)", line):
         return Command("note", text=m.group(1).strip())
     if line == "note":
         return Command("error", text="Add the note text, e.g. :note decision: ship Friday")
-    if line in ("ls", "speakers"):
+    if line == "sls":
         return Command("list")
     if line in ("q", "quit", "wq", "x"):
         return Command("quit")

@@ -12,7 +12,8 @@ def test_parse_name():
 
 
 def test_parse_others():
-    assert parse("ls").action == "list"
+    assert parse("sls").action == "list"
+    assert parse("ls").action == "error"  # speaker commands all start with s
     assert parse("q").action == "quit"
     assert parse("h").action == "help"
     assert parse("s2").action == "error"
@@ -56,10 +57,11 @@ def test_backspace():
 
 
 def test_parse_merge_and_note():
-    c = parse("m3 1")
+    c = parse("sm3 1")
     assert (c.action, c.number, c.target) == ("merge", 3, 1)
-    assert parse("m 3 1").target == 1
-    assert parse("m3").action == "error"
+    assert parse("sm 3 1").target == 1
+    assert parse("sm3").action == "error"
+    assert parse("m3 1").action == "error"
     n = parse("note decision: ship Friday")
     assert (n.action, n.text) == ("note", "decision: ship Friday")
     assert parse("note").action == "error"

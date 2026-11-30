@@ -149,7 +149,7 @@ def run(
             src_label = src.label if src else ""
             error = speakers.merge(cmd.number, cmd.target)
             if error:
-                console.line(f"[{hms(now)}] {error}. :ls lists the speakers.")
+                console.line(f"[{hms(now)}] {error}. :sls lists the speakers.")
             else:
                 dst = speakers.get(cmd.target)
                 console.line(f"[{hms(now)}] {src_label} merged into {dst.label}")

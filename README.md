@@ -201,14 +201,14 @@ Keys while recording:
 | `q` | Stop (Ctrl-C also stops) |
 | `:` | Open the command line (vi style). Recording keeps going while you type. |
 
-Command line: type the command after `:`, then Enter to run it. Esc cancels, Backspace edits (Backspace on an empty line closes it). While the command line is open, every key is text, so space and `q` do not mute or stop.
+Command line: speaker commands all start with `s`. Type the command after `:`, then Enter to run it. Esc cancels, Backspace edits (Backspace on an empty line closes it). While the command line is open, every key is text, so space and `q` do not mute or stop.
 
 | Command | Action |
 |---|---|
 | `:s<N> <name>` | Name speaker N, e.g. `:s2 Katie` or `:s2 Katie Smith`. Earlier lines are relabelled when the file closes, even if the speaker already had a name. A name set this way wins: introductions will not change it. |
-| `:m<A> <B>` | Merge speaker A into speaker B, e.g. `:m3 1` when one person was split into two. A's earlier lines are relabelled as B when the file closes, and B's voiceprint learns from A's, so the split is less likely to happen again. Speaker numbers are never reused. |
+| `:sm<A> <B>` | Merge speaker A into speaker B, e.g. `:sm3 1` when one person was split into two. A's earlier lines are relabelled as B when the file closes, and B's voiceprint learns from A's, so the split is less likely to happen again. Speaker numbers are never reused. |
+| `:sls` | List the speakers with their numbers and last direction. |
 | `:note <text>` | Add a timestamped note to the transcript, e.g. `:note decision: ship Friday`. It appears as `> **[00:12:04] Note:** decision: ship Friday`. |
-| `:ls` | List the speakers with their numbers and last direction. |
 | `:q` | Stop recording (also `:quit`, `:wq`, `:x`). |
 | `:h` | Show the commands (also `:help`). |
 
@@ -279,7 +279,7 @@ uv run ruff format . && uv run ruff check . && uv run pytest
 - **Mute:** the space bar or the puck's mute button. Both use the chip's hardware mute, so the mics really go silent, and both stay in sync. While recording, the app owns the button. On exit it hands the button back to the firmware.
 - **Introductions and the speaker list:** introductions are on when recording starts, and the status line shows `INTRO`. Each person says their name ("I'm Jacob", "my name is Jacob Sayles", or just "Jacob Sayles") and their label changes from `Speaker 1` to the name, including lines written before. While introductions are on, a voice that matches nobody becomes a new speaker.
 - **Press `i` when everyone has introduced themselves.** That closes the speaker list: no new speakers are guessed after that. A remark goes to the closest known voice if it is close enough, otherwise it is labelled `Speaker ?`, so a stranger's words (someone in the next room, a video) are never put in a real person's mouth. If someone joins late, press `i`, they introduce themselves, press `i` again.
-- **Fix a name by hand:** `:ls` shows the speaker numbers, `:s2 Katie` names Speaker 2. Use it when a name was misheard or someone did not introduce themselves. If one person was split into two speakers, `:m3 1` merges them.
+- **Fix a name by hand:** `:sls` shows the speaker numbers, `:s2 Katie` names Speaker 2. Use it when a name was misheard or someone did not introduce themselves. If one person was split into two speakers, `:sm3 1` merges them.
 - **Spelling:** put known names in `names.txt` next to `puck.py`, one per line. A heard name close to a listed one takes the listed spelling (Parakeet hears "Jacob Sales", the transcript says "Jacob Sayles"); a first name alone also matches. `names.txt` stays out of git.
 - **Distant voices:** speech from another room transcribes badly and matches nobody well. With the speaker list closed it shows as `Speaker ?`.
 - **Stop:** `q` or Ctrl-C. The transcript is written line by line as you go, so even a crash keeps what was said.

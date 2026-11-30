@@ -146,7 +146,7 @@ class SpeakerMap:
         return next((s for s in self.speakers if s.number == number), None)
 
     def merge(self, src_number: int, dst_number: int) -> str | None:
-        """Fold speaker src into dst (:m3 1). Returns an error message or None."""
+        """Fold speaker src into dst (:sm3 1). Returns an error message or None."""
         with self._lock:
             src, dst = self.get(src_number), self.get(dst_number)
             if src is None or dst is None:
