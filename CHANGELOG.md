@@ -6,6 +6,10 @@ Each release is a `vX.Y.Z` git tag with a GitHub release whose notes are that ve
 
 ## [Unreleased]
 
+### Fixed
+
+- A one-word answer during introductions renamed a speaker: "What time is that?" "Eleven." made Speaker 1 "Eleven". Numbers, times of day and common one-word answers ("Noon", "Tomorrow", "Absolutely") are no longer taken as names.
+
 ## [0.2.0] - 2026-11-30
 
 ### Changed

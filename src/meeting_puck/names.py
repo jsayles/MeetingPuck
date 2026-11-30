@@ -33,6 +33,10 @@ _NOT_NAME_WORDS = """
     I The A An And But This That Speaker Everyone Everybody Nobody Someone Me Myself
     Monday Tuesday Wednesday Thursday Friday Saturday Sunday Today Tomorrow Yesterday
     January February March April May June July August September October November December
+    Morning Afternoon Evening Tonight Noon Midnight Now Later Soon Never Always Maybe
+    Absolutely Definitely Exactly Totally Probably Correct True Agreed Awesome Interesting
+    Zero One Two Three Four Five Six Seven Eight Nine Ten Eleven Twelve Thirteen Fourteen
+    Fifteen Sixteen Seventeen Eighteen Nineteen Twenty Thirty Forty Fifty Sixty Half Quarter
     """
 _NOT_NAMES = {w.lower() for w in _NOT_NAME_WORDS.split()}
 

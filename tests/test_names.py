@@ -22,6 +22,13 @@ def test_not_introductions():
         "I",
         "I.",
         "This is I.",
+        # One-word answers that Parakeet capitalizes: "What time is that?" "Eleven."
+        "Eleven.",
+        "Eleven thirty.",
+        "Two.",
+        "Noon.",
+        "Tomorrow.",
+        "Absolutely.",
     ]:
         assert extract_name(text) is None, text
 
