@@ -5,6 +5,8 @@ Threads:
   - main loop (this module): owns all USB control traffic (DoA, mute, button,
     LEDs), reads keys, feeds the segmenter, draws the status line
   - worker: transcribes finished segments and writes the Markdown, in order
+  - voiceprint: computes each segment's TitaNet voiceprint while the worker
+    transcribes it
 
 Time is the audio clock: seconds of audio received since launch. A session
 starts muted; the transcript clock starts at the first unmute (`clock.t0`), so
@@ -18,6 +20,7 @@ import queue
 import threading
 import time
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,11 +29,12 @@ import sounddevice as sd
 import soundfile as sf
 import usb.core
 
-from meeting_puck import audio
+from meeting_puck import audio, transcribe
 from meeting_puck.commands import COMMAND_HELP, CommandLine, parse, table
+from meeting_puck.config import Config
 from meeting_puck.keys import Keys
 from meeting_puck.leds import Leds
-from meeting_puck.models import PARAKEET, SILERO_VAD, TITANET, require
+from meeting_puck.models import SILERO_VAD, TITANET, needed, require
 from meeting_puck.mute import MuteController
 from meeting_puck.names import KnownNames, extract_name
 from meeting_puck.segmenter import Segment, Segmenter
@@ -90,26 +94,26 @@ class _Console:
 
 
 def run(
+    cfg: Config,
     out_dir: Path,
     keep_audio: bool,
     title: str | None = None,
     max_speakers: int | None = None,
     max_seconds: float | None = None,
 ) -> None:
-    require(SILERO_VAD)
-    require(PARAKEET)
-    require(TITANET)
+    for model in needed(cfg):
+        require(model)
 
     xvf = XVF3800.open()
     firmware = xvf.version()
     device_index = audio.find_input()
 
-    print("Loading Parakeet...", flush=True)
-    from meeting_puck.transcribe.parakeet import Parakeet
-
-    transcriber = Parakeet()
-    segmenter = Segmenter.silero(SILERO_VAD.path, audio.SAMPLE_RATE)
-    speakers = SpeakerMap(VoiceEmbedder(TITANET.path), max_speakers=max_speakers)
+    print(f"Loading Parakeet ({cfg.backend})...", flush=True)
+    transcriber = transcribe.make(cfg)
+    segmenter = Segmenter.silero(SILERO_VAD.path, audio.SAMPLE_RATE, cfg.max_segment_s)
+    speakers = SpeakerMap(
+        VoiceEmbedder(TITANET.path, num_threads=cfg.speaker_threads), max_speakers=max_speakers
+    )
 
     started = dt.datetime.now().astimezone()
     path = transcript_path(out_dir, started, title)
@@ -403,6 +407,12 @@ def _angles(doa_log, seg: Segment) -> list[float]:
 
 
 def _worker(work, transcriber, speakers, writer, console, intro, known, clock) -> None:
+    # One thread, so the TitaNet extractor is only ever used from one place.
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="voiceprint") as voices:
+        _work_loop(work, transcriber, speakers, writer, console, intro, known, clock, voices)
+
+
+def _work_loop(work, transcriber, speakers, writer, console, intro, known, clock, voices) -> None:
     while (item := work.get()) is not None:
         try:
             if isinstance(item, _Pause):
@@ -411,12 +421,15 @@ def _worker(work, transcriber, speakers, writer, console, intro, known, clock) -
             if isinstance(item, _Note):
                 console.line(writer.note(clock.rel(item.t), item.text))
                 continue
-            text = transcriber.transcribe(item.segment.samples, audio.SAMPLE_RATE)
-            if not text:
-                continue
             seg = item.segment
+            # The voiceprint (TitaNet, CPU) runs while Parakeet transcribes.
+            voice = voices.submit(speakers.voiceprint, seg.samples, audio.SAMPLE_RATE)
+            text = transcriber.transcribe(seg.samples, audio.SAMPLE_RATE)
+            if not text:
+                voice.cancel()
+                continue
             speakers.open = intro.is_set()  # the roster is open only during introductions
-            who = speakers.assign(seg.samples, audio.SAMPLE_RATE, seg.start, item.angles)
+            who = speakers.assign_voice(voice.result(), seg.start, item.angles)
             if intro.is_set() and who.speaker is not None and (heard := extract_name(text)):
                 name = known.snap(heard)
                 if name != who.speaker.name and who.speaker.rename(name):

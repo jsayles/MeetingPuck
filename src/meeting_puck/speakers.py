@@ -53,7 +53,7 @@ def angle_diff(a: float, b: float) -> float:
 class VoiceEmbedder:
     """TitaNet speaker embeddings via sherpa-onnx. Returns unit vectors."""
 
-    def __init__(self, model_path: Path, num_threads: int = 2):
+    def __init__(self, model_path: Path, num_threads: int = 4):
         import sherpa_onnx
 
         cfg = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
@@ -176,14 +176,21 @@ class SpeakerMap:
     def assign(
         self, samples: np.ndarray, sample_rate: int, t: float, angles: list[float]
     ) -> Assignment:
-        angle = circular_mean(angles)
-        voice = (
-            self.embed(samples, sample_rate)
-            if len(samples) / sample_rate >= self.min_voice_s
-            else None
-        )
+        return self.assign_voice(self.voiceprint(samples, sample_rate), t, angles)
+
+    def voiceprint(self, samples: np.ndarray, sample_rate: int) -> np.ndarray | None:
+        """The segment's voiceprint, or None if it is too short to trust.
+
+        Touches no speaker state, so it can run in parallel with transcription.
+        """
+        if len(samples) / sample_rate < self.min_voice_s:
+            return None
+        return self.embed(samples, sample_rate)
+
+    def assign_voice(self, voice: np.ndarray | None, t: float, angles: list[float]) -> Assignment:
+        """Label a segment from its voiceprint (see voiceprint()) and directions."""
         with self._lock:
-            return self._assign(voice, t, angle)
+            return self._assign(voice, t, circular_mean(angles))
 
     def _assign(self, voice: np.ndarray | None, t: float, angle: float | None) -> Assignment:
         result = self._by_voice(voice, angle) if voice is not None else self._by_direction(angle)

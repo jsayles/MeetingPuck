@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from meeting_puck import xvf
+from meeting_puck import config, xvf
 from meeting_puck.commands import COMMAND_HELP, KEYS, table
 from meeting_puck.models import ModelMissing
 
@@ -19,7 +19,7 @@ EXAMPLES = [
     ("./puck.py", "start a session (muted: press space to begin)"),
     ("./puck.py weekly meeting", "transcript recordings/YYYYMMDD_HHMM_weekly_meeting.md"),
     ("./puck.py -ka board review", "also keep the audio as a WAV"),
-    ("./puck.py --setup", "download the models (once)"),
+    ("./puck.py --setup", "write puck.toml and download the models (once)"),
 ]
 
 
@@ -55,7 +55,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="optional meeting title, added to the file name (e.g. weekly meeting)",
     )
     p.add_argument(
-        "-s", "--setup", action="store_true", help="download the models into models/ and exit"
+        "-s",
+        "--setup",
+        action="store_true",
+        help="write puck.toml if missing (settings, picks thread count for this Mac), "
+        "download the models its backend needs into models/, and exit",
     )
     p.add_argument(
         "-o",
@@ -96,26 +100,40 @@ def main(argv: list[str] | None = None) -> None:
     if args.setup:
         recording_opts = args.keep_audio or args.speakers or args.max_seconds
         if title or recording_opts or args.out != Path("recordings"):
-            parser.error("--setup only downloads models; use it on its own")
-        from meeting_puck import models
-
-        models.setup(models.ALL)
+            parser.error("--setup only writes puck.toml and downloads models; use it on its own")
+        _setup()
         return
 
     from meeting_puck import session
 
     try:
         session.run(
+            cfg=config.load(),
             out_dir=args.out,
             keep_audio=args.keep_audio,
             title=title,
             max_speakers=args.speakers,
             max_seconds=args.max_seconds,
         )
-    except (xvf.DeviceNotFound, ModelMissing) as e:
+    except (xvf.DeviceNotFound, ModelMissing, config.ConfigError) as e:
         raise SystemExit(str(e)) from None
     except KeyboardInterrupt:
         raise SystemExit(130) from None
+
+
+def _setup() -> None:
+    from meeting_puck import models
+
+    if config.write_default():
+        print(f"wrote    {config.CONFIG_PATH} (edit it to change settings)")
+    else:
+        print(f"using    {config.CONFIG_PATH}")
+    try:
+        cfg = config.load()
+    except config.ConfigError as e:
+        raise SystemExit(str(e)) from None
+    print(f"backend  {cfg.backend}")
+    models.setup(models.needed(cfg))
 
 
 if __name__ == "__main__":

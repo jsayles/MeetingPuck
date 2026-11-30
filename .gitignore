@@ -21,3 +21,6 @@ names.txt
 
 # macOS
 .DS_Store
+
+# Per-machine settings (written by ./puck.py --setup)
+puck.toml

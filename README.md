@@ -195,7 +195,7 @@ Everything Python lives in the project: `uv` creates `.venv/` from `pyproject.to
 `./puck.py` is the entry point, like Django's `manage.py`. It hands itself to `uv run`, so it always uses the project's `.venv` (created and synced on first run). It works from any folder and keeps that folder as the current directory, so output lands where you run it.
 
 ```sh
-./puck.py --setup             # once: download the models into models/ (about 590 MB)
+./puck.py --setup             # once: write puck.toml, download the models (about 2.6 GB)
 ./puck.py                     # start a session (muted: press space to begin)
 ./puck.py weekly meeting      # same, transcript named ..._weekly_meeting.md
 ./puck.py -ka board review    # also keep the audio
@@ -213,13 +213,27 @@ Every option has a `--long-form` and a short form made of its initials (`--keep-
 | Short | Long | Default | Meaning |
 |---|---|---|---|
 | `-h` | `--help` | | Show every option, key and `:` command, with examples. |
-| `-s` | `--setup` | | Download the models (Silero VAD, Parakeet TDT 0.6B v3 int8, TitaNet large) into `models/` and exit. Skips models already there. Needs the network; nothing else does. Use it on its own. |
+| `-s` | `--setup` | | Write `puck.toml` if it is missing (see [Configuration](#configuration-pucktoml)), then download the models its backend needs into `models/` and exit: Silero VAD, TitaNet large, and Parakeet TDT 0.6B v3 for the chosen backend (MLX, about 2.5 GB, or ONNX int8, about 490 MB). Skips models already there and never overwrites `puck.toml`. Needs the network; nothing else does. Use it on its own. |
 | `-o DIR` | `--out DIR` | `recordings` | Folder for the transcript. |
 | `-ka` | `--keep-audio` | off | Also save the audio as a WAV with the same name as the transcript (16 kHz mono). |
 | `-sp N` | `--speakers N` | no limit | At most N speakers. Once N voices are known, no new speakers are added, even during introductions. |
 | `-ms S` | `--max-seconds S` | run until stopped | Stop by itself after S seconds. For testing. |
 
 **Title words.** Anything that is not an option is the meeting title. `./puck.py weekly meeting` writes `recordings/20261130_1405_weekly_meeting.md`: the title is lowercased, anything other than letters and digits becomes `_`, and it is cut at 60 characters. Without a title the file is `recordings/20261130_1405.md`. A second session in the same minute gets `_2`. The title also goes into the frontmatter (`title:`) and the heading.
+
+### Configuration (`puck.toml`)
+
+Settings that you tune rather than pass each run live in `puck.toml` next to `puck.py`. `--setup` writes it once, with comments, and picks the thread count for this Mac. After that, edit it by hand; `--setup` never overwrites it. It is gitignored, since thread counts are per machine. Without the file every key takes its default. An unknown key or a bad value stops `./puck.py` with a message naming the file and key, so a typo never silently does nothing.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `transcribe.backend` | `"mlx"` | `"mlx"`: Parakeet on the Apple GPU through MLX (parakeet-mlx, bf16). `"onnx"`: Parakeet int8 through sherpa-onnx. Run `./puck.py --setup` after switching, to download that backend's model. |
+| `onnx.threads` | performance cores minus 2 (6 on an M2 Max) | CPU threads for the ONNX backend. The two left over are for the voiceprints and the main loop. Ignored by MLX. |
+| `onnx.provider` | `"cpu"` | ONNX execution provider: `"cpu"` or `"coreml"`. CoreML is experimental. Theory, not yet measured: the int8 model's quantized operations may not run under CoreML and fall back to the CPU, so it may not be faster. |
+| `segments.max_seconds` | `20.0` | Longest speech segment, in seconds (2 to 120). A segment normally ends at a half-second pause; one that runs this long is cut. Shorter means lines appear sooner but more sentences are split. |
+| `speakers.threads` | `4` | CPU threads for the TitaNet voiceprints. They run while Parakeet transcribes the same segment, so with the ONNX backend the two compete for the CPU: keep `onnx.threads` plus this near the number of performance cores (the ONNX defaults were measured with 6 + 2). With MLX the CPU is free for them. |
+
+The transcript frontmatter (`model:`) records which backend ran, including the ONNX provider and threads.
 
 ### Keys and `:` commands while recording
 
@@ -251,6 +265,7 @@ Command line: speaker commands all start with `s`. Type the command after `:`, t
 |---|---|---|
 | `PUCK_MODELS` | `<project>/models` | Where models are stored and read. |
 | `PUCK_NAMES` | `<project>/names.txt` | The known-names list. |
+| `PUCK_CONFIG` | `<project>/puck.toml` | The settings file (see [Configuration](#configuration-pucktoml)). |
 
 From another folder, call it by path, or add an alias to `~/.zshrc`:
 
@@ -285,7 +300,7 @@ uv run ruff format . && uv run ruff check . && uv run pytest
 - **Transcript:** each line has a timestamp and a speaker label such as `Speaker 1 (~45°)`. Speakers are told apart by voice (TitaNet voiceprints), so someone who moves keeps their label. The angle is the direction the voice came from. Very short remarks fall back to direction. `Speaker ?` means no confident match. Muted stretches show as `*[paused 3m 12s]*`. The terminal shows the same lines as plain text, without the Markdown bold, italics or `>`.
 - **Frontmatter:** `title` (if given), `date` in local time with its UTC offset (`2026-11-30T14:05-08:00`), `timezone` (`America/Los_Angeles`), `duration`, `model`, `device` and `speakers`.
 
-How it works: the XVF3800 does the audio processing and direction finding. Silero VAD decides where speech starts and stops (a guided test showed the chip's own speech signals also fire on typing and tapping). Parakeet TDT 0.6B v3 transcribes each segment on the CPU, about 30 times faster than real time on an M2 Max. NeMo TitaNet large computes a voiceprint per segment to tell speakers apart.
+How it works: the XVF3800 does the audio processing and direction finding. Silero VAD decides where speech starts and stops (a guided test showed the chip's own speech signals also fire on typing and tapping). Parakeet TDT 0.6B v3 transcribes each segment, by default on the Apple GPU through MLX; the ONNX backend runs the int8 model on the CPU instead (MLX about 90 times faster than real time on an M2 Max, ONNX about 40 times with 6 threads). NeMo TitaNet large computes a voiceprint per segment to tell speakers apart, on its own thread while Parakeet transcribes the same segment.
 
 ### Microphone permission
 

@@ -42,7 +42,7 @@ def test_setup_must_be_alone(capsys):
 
     with pytest.raises(SystemExit):
         main(["--setup", "weekly"])
-    assert "--setup only downloads models" in capsys.readouterr().err
+    assert "--setup only writes puck.toml and downloads models" in capsys.readouterr().err
 
 
 def test_every_option_has_long_and_initials_short_form():

@@ -139,3 +139,21 @@ def test_numbers_are_not_reused_after_merge():
     m.open = True
     VOICES["dave"] = np.array([0.0, -1.0, 0.0])
     assert m.assign(clip("dave"), SR, 2, []).speaker.number == 3
+
+
+def test_voiceprint_then_assign_voice_matches_assign():
+    """The worker computes the voiceprint in parallel, then assigns: same result."""
+    split, whole = SpeakerMap(fake_embed), SpeakerMap(fake_embed)
+    for t, (voice, secs, angles) in enumerate(
+        [("alice", 3.0, [200]), ("bob", 3.0, [90]), ("alice", 0.5, [95]), ("alice", 3.0, [])]
+    ):
+        samples = clip(voice, secs)
+        a = split.assign_voice(split.voiceprint(samples, SR), t, angles)
+        b = whole.assign(samples, SR, t, angles)
+        assert (a.label, a.how) == (b.label, b.how)
+
+
+def test_short_segment_has_no_voiceprint():
+    calls = []
+    m = SpeakerMap(lambda s, sr: calls.append(1) or fake_embed(s, sr))
+    assert m.voiceprint(clip("alice", 0.5), SR) is None and not calls
