@@ -19,6 +19,9 @@ def test_not_introductions():
         "Okay.",
         "Do you recognize me as Jacob Sales?",
         "I am not sure.",
+        "I",
+        "I.",
+        "This is I.",
     ]:
         assert extract_name(text) is None, text
 

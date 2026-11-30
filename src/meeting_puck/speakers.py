@@ -11,6 +11,13 @@ the same voice from opposite sides of the puck scored 0.59 to 0.65, other voices
 scored at most 0.14 against it. A 1.3 s segment matched poorly with everything.
 A threshold of 0.35 merged two different sample voices (0.45), so MATCH is 0.5.
 MATCH and MIN_VOICE_S are first guesses until a real multi-person recording.
+
+The roster is open while introductions are on: a voice that matches nobody
+becomes a new speaker. Once introductions end the roster is closed: no new
+speakers are guessed, a good match goes to the closest person, and a poor match
+(below CLOSED_FLOOR) is "Speaker ?" so a stranger's words are never pinned on
+someone at the table. A next-room voice in an open-roster test (2026-11-29)
+matched itself at only 0.25 to 0.41, which made six speakers out of one reader.
 """
 
 from __future__ import annotations
@@ -23,6 +30,7 @@ from pathlib import Path
 import numpy as np
 
 MATCH = 0.5  # cosine similarity to a speaker's average voiceprint
+CLOSED_FLOOR = 0.4  # roster closed: below this, "Speaker ?" rather than a forced match
 MIN_VOICE_S = 1.5  # shorter segments use direction instead
 NEAR_DEGREES = 35.0
 
@@ -107,7 +115,14 @@ class SpeakerMap:
     match: float = MATCH
     min_voice_s: float = MIN_VOICE_S
     near_degrees: float = NEAR_DEGREES
+    closed_floor: float = CLOSED_FLOOR
+    max_speakers: int | None = None  # optional cap while the roster is open
+    open: bool = True  # new voices may become new speakers
     speakers: list[Speaker] = field(default_factory=list)
+
+    @property
+    def accepting(self) -> bool:
+        return self.open and (self.max_speakers is None or len(self.speakers) < self.max_speakers)
 
     def assign(
         self, samples: np.ndarray, sample_rate: int, t: float, angles: list[float]
@@ -125,15 +140,20 @@ class SpeakerMap:
 
     def _by_voice(self, v: np.ndarray, angle: float | None) -> Assignment:
         known = [s for s in self.speakers if s.centroid is not None]
+        best, nearest = None, None
         if known:
             sims = [float(v @ s.centroid) for s in known]
             i = int(np.argmax(sims))
-            if sims[i] >= self.match:
-                known[i].add_voice(v)
-                return Assignment(known[i], angle, "voice", sims[i])
-            best = sims[i]
-        else:
-            best = None
+            best, nearest = sims[i], known[i]
+            if best >= self.match:
+                nearest.add_voice(v)
+                return Assignment(nearest, angle, "voice", best)
+        if not self.accepting:
+            # Roster closed: closest person if close enough, never a new speaker.
+            # Not added to their voiceprint: a weaker match should not pull it.
+            if nearest is not None and best >= self.closed_floor:
+                return Assignment(nearest, angle, "closest voice", best)
+            return Assignment(None, angle, "no match", best)
         speaker = Speaker(len(self.speakers) + 1)
         speaker.add_voice(v)
         self.speakers.append(speaker)

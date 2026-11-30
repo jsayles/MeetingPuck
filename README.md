@@ -174,16 +174,70 @@ Everything Python lives in the project: `uv` creates `.venv/` from `pyproject.to
 `./puck.py` is the entry point, like Django's `manage.py`. It hands itself to `uv run`, so it always uses the project's `.venv` (created and synced on first run). It works from any folder and keeps that folder as the current directory, so output lands where you run it.
 
 ```sh
-./puck.py setup                 # download models into models/ (once, about 590 MB)
-./puck.py record                # record a meeting to recordings/YYYYMMDD_HHMM.md
-./puck.py record --keep-audio   # also keep recordings/YYYYMMDD_HHMM.wav beside it
-./puck.py ctl VERSION           # read any control value
-./puck.py ctl LED_COLOR 0x00FF00  # write one
-./puck.py spike                 # record 30 s to recordings/, log DoA, VAD and mute
-./puck.py spike --mute-test     # also mute from the Mac at 10 to 13 s
-./puck.py vadtest               # guided test of the chip's speech detection
-scripts/fetch_vendor.sh         # clone Seeed's repo into vendor/ (firmware, reference tools)
+./puck.py setup          # once: download the models into models/ (about 590 MB)
+./puck.py record         # record a meeting to recordings/YYYYMMDD_HHMM.md
+./puck.py --help         # list commands; ./puck.py <command> --help for its options
 ```
+
+### Commands and options
+
+Every command and option is listed here. `./puck.py <command> --help` shows the same.
+
+**`record`**: record a meeting to a Markdown transcript (see [Recording a meeting](#recording-a-meeting)).
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--out DIR` | `recordings` | Folder for the transcript. Files are named `YYYYMMDD_HHMM.md` (`_2` for a second session in the same minute). |
+| `--keep-audio` | off | Also save the audio as `YYYYMMDD_HHMM.wav` beside the transcript (16 kHz mono). |
+| `--speakers N` | no cap | At most N speakers. Once N voices are known, no new speakers are added even during introductions. |
+| `--seconds S` | none | Stop by itself after S seconds. For testing. |
+
+Keys while recording: `space` mute/unmute, `i` introductions on/off, `q` stop (Ctrl-C also stops).
+
+**`setup`**: download the local models into `models/` (Silero VAD, Parakeet TDT 0.6B v3 int8, TitaNet large). Skips models already there. Needs the network; nothing else does.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--vad-only` | off | Only the small Silero VAD model (enough for `vadtest`). |
+
+**`ctl COMMAND [VALUES...]`**: read one XVF3800 control value, or write it when values are given. Values are decimal or `0x` hex.
+
+```sh
+./puck.py ctl VERSION
+./puck.py ctl DOA_VALUE
+./puck.py ctl LED_COLOR 0x00FF00
+```
+
+Known commands: the ones in the [command table](#talking-to-the-puck-xvf_host) below plus a few more. An unknown name prints the full list. To add one, copy its IDs from `xvf_host.py -l` into `COMMANDS` in `src/meeting_puck/xvf.py`.
+
+**`spike`**: hardware check. Records to WAV while logging DoA, VAD, mute line and button state, then prints a summary.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--seconds S` | `30` | How long to record. |
+| `--out DIR` | `recordings` | Output folder for `spike-*.wav` and `spike-*.csv`. |
+| `--mute-test` | off | The Mac mutes the puck from 10 s to 13 s, to check the audio really goes silent. |
+
+**`vadtest`**: guided test of the chip's speech detection. The terminal walks you through quiet, talk, noise and music phases (about 90 s), then compares the chip's speech signals with Silero VAD.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--out DIR` | `recordings` | Output folder for `vadtest-*.wav` and `vadtest-*.csv`. |
+| `--no-music` | off | Skip the music phase. |
+| `--scale X` | `1` | Multiply every phase length, e.g. `0.15` for a quick plumbing check. |
+
+**Other scripts**
+
+| Script | Meaning |
+|---|---|
+| `scripts/fetch_vendor.sh` | Clone or update Seeed's repo into `vendor/` (firmware images, reference tools). |
+
+**Environment variables**
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PUCK_MODELS` | `<project>/models` | Where models are stored and read. |
+| `PUCK_NAMES` | `<project>/names.txt` | The known-names list. |
 
 From another folder, call it by path, or add an alias to `~/.zshrc`:
 
@@ -205,10 +259,12 @@ uv run ruff format . && uv run ruff check . && uv run pytest
 
 - **Ring:** green with a bright arc pointing at whoever is talking. All red while muted.
 - **Mute:** the space bar or the puck's mute button. Both use the chip's hardware mute, so the mics really go silent, and both stay in sync. While recording, the app owns the button. On exit it hands the button back to the firmware.
-- **Names:** introductions are on when recording starts. Each person says their name ("I'm Jacob", "my name is Jacob Sayles", or just "Jacob Sayles") and their label changes from `Speaker 1` to the name, including lines written before. Press `i` to end introductions; left on, it keeps listening for names all meeting. The status line shows `INTRO` while it is on.
+- **Introductions and the speaker list:** introductions are on when recording starts, and the status line shows `INTRO`. Each person says their name ("I'm Jacob", "my name is Jacob Sayles", or just "Jacob Sayles") and their label changes from `Speaker 1` to the name, including lines written before. While introductions are on, a voice that matches nobody becomes a new speaker.
+- **Press `i` when everyone has introduced themselves.** That closes the speaker list: no new speakers are guessed after that. A remark goes to the closest known voice if it is close enough, otherwise it is labelled `Speaker ?`, so a stranger's words (someone in the next room, a video) are never put in a real person's mouth. If someone joins late, press `i`, they introduce themselves, press `i` again.
 - **Spelling:** put known names in `names.txt` next to `puck.py`, one per line. A heard name close to a listed one takes the listed spelling (Parakeet hears "Jacob Sales", the transcript says "Jacob Sayles"); a first name alone also matches. `names.txt` stays out of git.
+- **Distant voices:** speech from another room transcribes badly and matches nobody well. With the speaker list closed it shows as `Speaker ?`.
 - **Stop:** `q` or Ctrl-C. The transcript is written line by line as you go, so even a crash keeps what was said.
-- **Transcript:** each line has a timestamp and a speaker label such as `Speaker 1 (~45°)`. Speakers are told apart by voice (TitaNet voiceprints), so someone who moves keeps their label. The angle is the direction the voice came from. Very short remarks fall back to direction and may show `Speaker ?`. Muted stretches show as `*[paused 3m 12s]*`.
+- **Transcript:** each line has a timestamp and a speaker label such as `Speaker 1 (~45°)`. Speakers are told apart by voice (TitaNet voiceprints), so someone who moves keeps their label. The angle is the direction the voice came from. Very short remarks fall back to direction. `Speaker ?` means no confident match. Muted stretches show as `*[paused 3m 12s]*`.
 
 How it works: the XVF3800 does the audio processing and direction finding. Silero VAD decides where speech starts and stops (a guided test showed the chip's own speech signals also fire on typing and tapping). Parakeet TDT 0.6B v3 transcribes each segment on the CPU, about 30 times faster than real time on an M2 Max. NeMo TitaNet large computes a voiceprint per segment to tell speakers apart.
 

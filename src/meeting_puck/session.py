@@ -70,7 +70,12 @@ class _Console:
             print(f"\r\033[K{text}", end="", flush=True)
 
 
-def run(out_dir: Path, keep_audio: bool, max_seconds: float | None = None) -> None:
+def run(
+    out_dir: Path,
+    keep_audio: bool,
+    max_speakers: int | None = None,
+    max_seconds: float | None = None,
+) -> None:
     require(SILERO_VAD)
     require(PARAKEET)
     require(TITANET)
@@ -84,7 +89,7 @@ def run(out_dir: Path, keep_audio: bool, max_seconds: float | None = None) -> No
 
     transcriber = Parakeet()
     segmenter = Segmenter.silero(SILERO_VAD.path, audio.SAMPLE_RATE)
-    speakers = SpeakerMap(VoiceEmbedder(TITANET.path))
+    speakers = SpeakerMap(VoiceEmbedder(TITANET.path), max_speakers=max_speakers)
 
     started = dt.datetime.now()
     path = transcript_path(out_dir, started)
@@ -123,7 +128,8 @@ def run(out_dir: Path, keep_audio: bool, max_seconds: float | None = None) -> No
 
     print(f"Recording to {path}")
     print("[space] mute/unmute   [i] introductions on/off   [q] stop")
-    print('Introductions are on: say your names, e.g. "I\'m Jacob". Press i when done.\n')
+    print('Introductions are on: say your names, e.g. "I\'m Jacob". Press i when done.')
+    print("After that no new speakers are added; press i again if someone joins late.\n")
 
     def t_now() -> float:
         return frames / audio.SAMPLE_RATE
@@ -194,10 +200,14 @@ def run(out_dir: Path, keep_audio: bool, max_seconds: float | None = None) -> No
                     elif key in ("i", "I"):
                         if intro.is_set():
                             intro.clear()
-                            console.line(f"[{hms(now)}] introductions off")
+                            roster = ", ".join(s.label for s in speakers.speakers) or "nobody"
+                            console.line(
+                                f"[{hms(now)}] introductions off. Speakers: {roster}. "
+                                "No new speakers until you press i again."
+                            )
                         else:
                             intro.set()
-                            console.line(f"[{hms(now)}] introductions on")
+                            console.line(f"[{hms(now)}] introductions on: new voices can join")
                     elif key in ("q", "Q"):
                         stop = True
 
@@ -282,6 +292,7 @@ def _worker(work, transcriber, speakers, writer, console, intro, known) -> None:
             if not text:
                 continue
             seg = item.segment
+            speakers.open = intro.is_set()  # the roster is open only during introductions
             who = speakers.assign(seg.samples, audio.SAMPLE_RATE, seg.start, item.angles)
             if intro.is_set() and who.speaker is not None and (heard := extract_name(text)):
                 name = known.snap(heard)

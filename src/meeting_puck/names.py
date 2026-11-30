@@ -30,7 +30,7 @@ _NOT_NAME_WORDS = """
     Okay OK Ok Yes Yeah No Sorry Sure Fine Good Great Glad Happy Here There Back Done
     Ready Still Also Just So Not Going Thanks Thank Right Well Hi Hello Hey Bye Cool
     Nice Perfect Excellent Alright Anyway Actually Basically Mm Hmm Uh Um Oh Wow It
-    The A An And But This That Speaker Everyone Everybody Nobody Someone Me Myself
+    I The A An And But This That Speaker Everyone Everybody Nobody Someone Me Myself
     Monday Tuesday Wednesday Thursday Friday Saturday Sunday Today Tomorrow Yesterday
     January February March April May June July August September October November December
     """
@@ -46,7 +46,8 @@ def extract_name(text: str) -> str | None:
             continue
         name = m.group(1)
         # "This is Jacob's laptop" is not an introduction.
-        if name.split()[0].lower() in _NOT_NAMES or re.search(r"'s\b", name):
+        first = name.split()[0]
+        if len(first) < 2 or first.lower() in _NOT_NAMES or re.search(r"'s\b", name):
             continue
         return name
     return None

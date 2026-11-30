@@ -46,7 +46,12 @@ def cmd_setup(args: argparse.Namespace) -> None:
 def cmd_record(args: argparse.Namespace) -> None:
     from meeting_puck import session
 
-    session.run(out_dir=args.out, keep_audio=args.keep_audio, max_seconds=args.seconds)
+    session.run(
+        out_dir=args.out,
+        keep_audio=args.keep_audio,
+        max_speakers=args.speakers,
+        max_seconds=args.seconds,
+    )
 
 
 def cmd_vadtest(args: argparse.Namespace) -> None:
@@ -65,8 +70,10 @@ def main() -> None:
     p.set_defaults(func=cmd_ctl)
 
     p = sub.add_parser("spike", help="record to WAV while logging DoA, VAD and mute")
-    p.add_argument("--seconds", type=float, default=30)
-    p.add_argument("--out", type=Path, default=Path("recordings"))
+    p.add_argument("--seconds", type=float, default=30, help="how long to record (default 30)")
+    p.add_argument(
+        "--out", type=Path, default=Path("recordings"), help="output folder (default recordings)"
+    )
     p.add_argument(
         "--mute-test",
         action="store_true",
@@ -79,15 +86,35 @@ def main() -> None:
     p.set_defaults(func=cmd_setup)
 
     p = sub.add_parser("record", help="record a meeting to a Markdown transcript")
-    p.add_argument("--out", type=Path, default=Path("recordings"), help="folder for the transcript")
+    p.add_argument(
+        "--out",
+        type=Path,
+        default=Path("recordings"),
+        help="folder for the transcript (default recordings)",
+    )
     p.add_argument("--keep-audio", action="store_true", help="also save a WAV beside it")
-    p.add_argument("--seconds", type=float, default=None, help=argparse.SUPPRESS)
+    p.add_argument(
+        "--speakers",
+        type=int,
+        default=None,
+        help="at most this many speakers (optional cap; default no cap)",
+    )
+    p.add_argument(
+        "--seconds", type=float, default=None, help="stop by itself after this long (for testing)"
+    )
     p.set_defaults(func=cmd_record)
 
     p = sub.add_parser("vadtest", help="guided test of the chip's speech detection")
-    p.add_argument("--out", type=Path, default=Path("recordings"))
+    p.add_argument(
+        "--out", type=Path, default=Path("recordings"), help="output folder (default recordings)"
+    )
     p.add_argument("--no-music", action="store_true", help="skip the music phase")
-    p.add_argument("--scale", type=float, default=1.0, help=argparse.SUPPRESS)
+    p.add_argument(
+        "--scale",
+        type=float,
+        default=1.0,
+        help="multiply every phase length, e.g. 0.15 for a quick check (default 1)",
+    )
     p.set_defaults(func=cmd_vadtest)
 
     args = parser.parse_args()
