@@ -12,6 +12,8 @@ import os
 import re
 from pathlib import Path
 
+from meeting_puck import __version__
+
 
 def hms(seconds: float) -> str:
     s = max(0, int(seconds))
@@ -127,6 +129,7 @@ class TranscriptWriter:
             f"date: {self.started.isoformat(timespec='minutes')}\n"
             f"timezone: {self.timezone}\n"
             f"duration: {hms(duration) if duration is not None else 'recording'}\n"
+            f"puck_version: {__version__}\n"
             f"model: {self.model}\n"
             f"device: {self.device}\n"
             f"speakers: {who}\n"

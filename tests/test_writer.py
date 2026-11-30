@@ -1,5 +1,6 @@
 import datetime as dt
 
+from meeting_puck import __version__
 from meeting_puck.writer import TranscriptWriter, hms, human, slug, transcript_path
 
 PST = dt.timezone(dt.timedelta(hours=-8), "PST")
@@ -23,6 +24,7 @@ def test_transcript_round_trip(tmp_path):
     w.close(duration=2530, speakers=["Speaker 1", "Speaker 2"])
     text = path.read_text()
     assert "duration: 00:42:10" in text
+    assert f"puck_version: {__version__}\n" in text
     assert "speakers: [Speaker 1, Speaker 2]" in text
     assert "**[00:00:12] Speaker 1 (~45°):** Hello." in text
     assert "*[paused 3m 12s]*" in text

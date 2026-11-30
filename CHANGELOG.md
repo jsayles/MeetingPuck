@@ -11,6 +11,7 @@ Each release is a `vX.Y.Z` git tag with a GitHub release whose notes are that ve
 ### Added
 
 - `--version` (`-v`) shows the version and exits.
+- Transcript frontmatter records `puck_version`, the Meeting Puck version that wrote it.
 
 ## [0.1.0] - 2026-11-30
 

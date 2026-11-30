@@ -9,10 +9,9 @@ commands.py. README.md documents the same list.
 from __future__ import annotations
 
 import argparse
-from importlib.metadata import version
 from pathlib import Path
 
-from meeting_puck import config, xvf
+from meeting_puck import __version__, config, xvf
 from meeting_puck.commands import COMMAND_HELP, KEYS, table
 from meeting_puck.models import ModelMissing
 
@@ -59,7 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-v",
         "--version",
         action="version",
-        version=f"%(prog)s {version('meeting-puck')}",
+        version=f"%(prog)s {__version__}",
         help="show the version and exit",
     )
     p.add_argument(

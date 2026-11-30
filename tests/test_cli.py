@@ -83,7 +83,10 @@ def test_readme_documents_everything_in_help():
 def test_version(capsys):
     from importlib.metadata import version
 
+    from meeting_puck import __version__
+
     with pytest.raises(SystemExit) as e:
         parse("-v")
     assert e.value.code == 0
-    assert capsys.readouterr().out.strip() == f"puck.py {version('meeting-puck')}"
+    assert __version__ == version("meeting-puck")
+    assert capsys.readouterr().out.strip() == f"puck.py {__version__}"
