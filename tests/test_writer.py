@@ -66,7 +66,7 @@ def test_note_is_not_relabelled(tmp_path):
     w = TranscriptWriter(transcript_path(tmp_path, STARTED), STARTED, "m", "d")
     w.note(65, "Speaker 1 owns the follow-up")
     w.close(duration=70, speakers=["Katie"], renames={"Speaker 1": "Katie"})
-    assert "> **[00:01:05] Note:** Speaker 1 owns the follow-up" in w.path.read_text()
+    assert "> [00:01:05] Note: Speaker 1 owns the follow-up" in w.path.read_text()
 
 
 def test_slug():
@@ -103,3 +103,14 @@ def test_discard_removes_file(tmp_path):
     assert w.path.exists()
     w.discard()
     assert not w.path.exists()
+
+
+def test_terminal_lines_are_plain_file_keeps_markdown(tmp_path):
+    w = TranscriptWriter(transcript_path(tmp_path, STARTED), STARTED, "m", "d")
+    assert w.line(12, "Jacob (~43°)", "Hi.") == "[00:00:12] Jacob (~43°): Hi."
+    assert w.paused(192) == "[paused 3m 12s]"
+    assert w.note(28, "a test") == "[00:00:28] Note: a test"
+    text = w.path.read_text()
+    assert "**[00:00:12] Jacob (~43°):** Hi." in text
+    assert "*[paused 3m 12s]*" in text
+    assert "> [00:00:28] Note: a test" in text

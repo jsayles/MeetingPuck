@@ -191,8 +191,10 @@ def run(
     angle, speech = 0, False
 
     print(f"Transcript: {path}")
-    print("MUTED. Press space to start recording.")
+    print()
+    print("Commands:")
     print("[space] mute/unmute   [i] introductions on/off   [q] stop   [:] command (:h help)")
+    print()
     print('Introductions are on: say your names, e.g. "I\'m Jacob". Press i when done.')
     print("After that no new speakers are added; press i again if someone joins late.\n")
 
@@ -314,17 +316,17 @@ def run(
                         last_status = now
                 elif now - last_status >= STATUS_EVERY_S or last_status < 0:
                     last_status = now
-                    if clock.t0 is None:
-                        status = "MUTED  press space to start recording"
-                    elif mute.muted:
-                        paused = human(now - (mute_since or now))
-                        status = f"MUTED  {hms(clock.rel(now))}  paused {paused}"
-                    else:
-                        talk = f"speech {angle:3d}°" if speech else "quiet"
-                        status = f"REC    {hms(clock.rel(now))}  {talk}"
-                    if intro.is_set():
-                        status += "  INTRO"
-                    console.set_status(status)
+                    console.set_status(
+                        status_line(
+                            started=clock.t0 is not None,
+                            muted=mute.muted,
+                            intro=intro.is_set(),
+                            t=clock.rel(now),
+                            paused_s=now - (mute_since or now),
+                            speech=speech,
+                            angle=angle,
+                        )
+                    )
 
                 if max_seconds is not None and now >= max_seconds:
                     stop = True
@@ -374,6 +376,27 @@ def run(
         print(f"USB: {recovered} errors recovered by retry, {usb_failures} reads skipped")
 
 
+def status_line(
+    started: bool, muted: bool, intro: bool, t: float, paused_s: float, speech: bool, angle: int
+) -> str:
+    """The bottom line. Fixed columns so nothing jumps:
+
+    MUTED   00:00:00  press space to start recording
+    INTRO   00:00:12  speech 233°
+    RECORD  00:04:51  quiet
+    MUTED   00:05:02  paused 11s
+
+    INTRO means recording with introductions on. MUTED wins over INTRO.
+    """
+    if muted:
+        state = "MUTED"
+        detail = f"paused {human(paused_s)}" if started else "press space to start recording"
+    else:
+        state = "INTRO" if intro else "RECORD"
+        detail = f"speech {angle:3d}°" if speech else "quiet"
+    return f"{state:<6}  {hms(t)}  {detail:<11}"
+
+
 def _angles(doa_log, seg: Segment) -> list[float]:
     """DoA readings during the segment where the chip also heard speech."""
     return [a for t, a, sp in doa_log if seg.start <= t <= seg.end and sp]
@@ -399,8 +422,8 @@ def _worker(work, transcriber, speakers, writer, console, intro, known, clock) -
                 if name != who.speaker.name and who.speaker.rename(name):
                     when = hms(clock.rel(seg.start))
                     console.line(f"[{when}] {who.speaker.default_label} is {name}")
-            md = writer.line(clock.rel(seg.start), who.label, text)
-            console.line(f"{md}   ({who.detail})")
+            plain = writer.line(clock.rel(seg.start), who.label, text)
+            console.line(f"{plain}   ({who.detail})")
         except Exception as e:  # keep going; one bad segment must not end the meeting
             where = hms(clock.rel(item.segment.start)) if isinstance(item, _Line) else "?"
             console.line(f"(segment at {where} failed: {e})")

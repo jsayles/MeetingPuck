@@ -83,20 +83,26 @@ class TranscriptWriter:
         self._f.close()
         self.path.unlink(missing_ok=True)
 
+    # Each writer method puts Markdown in the file and returns the same line as
+    # plain text for the terminal (no ** or * there).
+
     def line(self, t: float, speaker: str, text: str) -> str:
-        md = f"**[{hms(t)}] {speaker}:** {text}"
-        self._write(md + "\n\n")
-        return md
+        """Writes "**[00:00:12] Jacob (~43°):** text". Returns it without the bold."""
+        self._write(f"**[{hms(t)}] {speaker}:** {text}\n\n")
+        return f"[{hms(t)}] {speaker}: {text}"
 
     def note(self, t: float, text: str) -> str:
-        md = f"> **[{hms(t)}] Note:** {text}"
-        self._write(md + "\n\n")
-        return md
+        """Writes "> [00:00:28] Note: text" (a quote block, not bold, so relabelling
+        never touches it). Returns the plain line for the terminal."""
+        plain = f"[{hms(t)}] Note: {text}"
+        self._write(f"> {plain}\n\n")
+        return plain
 
     def paused(self, seconds: float) -> str:
-        md = f"*[paused {human(seconds)}]*"
-        self._write(md + "\n\n")
-        return md
+        """Writes "*[paused 3m 12s]*" (italic). Returns it without the asterisks."""
+        plain = f"[paused {human(seconds)}]"
+        self._write(f"*{plain}*\n\n")
+        return plain
 
     def close(
         self, duration: float, speakers: list[str], renames: dict[str, str] | None = None
