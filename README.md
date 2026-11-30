@@ -138,15 +138,15 @@ VERSION: [2, 1, 1]
 
 ## Checking and resetting the puck: `xvf_host.py`
 
-`puck.py` talks to the chip itself and puts it back the way it found it when it exits. You only need a separate tool when something is off, or to look under the hood. Seeed's `xvf_host.py` reads and writes any of the chip's settings over the same USB cable.
+`puck.py` talks to the chip itself and puts it back the way it found it when it exits, except the ring, which it turns off: a dark ring means nothing is recording. You only need a separate tool when something is off, or to look under the hood. Seeed's `xvf_host.py` reads and writes any of the chip's settings over the same USB cable.
 
 **When you need it**
 
 - **Check the firmware version**, after flashing or before reporting a problem (`VERSION`).
-- **The puck's button does nothing, or the ring stays red, after `puck.py` crashed.** While recording, the app switches the button's built-in mute action off and drives mute and the LEDs itself. A crash can leave it that way. None of this is saved to the chip's flash, so **unplugging and replugging the puck also fixes it**. The commands below fix it without unplugging.
+- **The puck's button does nothing, or the ring stays red or blue, after `puck.py` crashed.** While recording, the app switches the button's built-in mute action off and drives mute and the LEDs itself. A crash can leave it that way. None of this is saved to the chip's flash, so **unplugging and replugging the puck also fixes it**. The commands below fix it without unplugging.
 - **Mute or LEDs in a strange state** while experimenting.
 - **Debugging:** read the direction of arrival, the mute line or the button while something misbehaves.
-- **Saving or clearing settings** in the chip's flash (rarely needed; `puck.py` never saves anything).
+- **Saving or clearing settings** in the chip's flash. `puck.py` saves to flash only in `--setup`, and only the ring turned off, so the puck is dark after power-up. `CLEAR_CONFIGURATION 1` undoes it and brings back the factory direction ring.
 
 **How to run it**
 
@@ -159,7 +159,7 @@ xvf VERSION                          # firmware version, e.g. [2, 1, 1]
 xvf -l                               # list every command
 xvf MUTE_FUNCTION_ENABLE --values 1  # give the button its mute action back
 xvf GPO_WRITE_VALUE --values 30 0    # unmute the mics
-xvf LED_EFFECT --values 4            # ring back to the default direction mode
+xvf LED_EFFECT --values 0            # ring off (the puck's idle look after --setup)
 xvf DOA_VALUE                        # direction of arrival and speech flag
 ```
 
@@ -195,7 +195,7 @@ Everything Python lives in the project: `uv` creates `.venv/` from `pyproject.to
 `./puck.py` is the entry point, like Django's `manage.py`. It hands itself to `uv run`, so it always uses the project's `.venv` (created and synced on first run). It works from any folder and keeps that folder as the current directory, so output lands where you run it.
 
 ```sh
-./puck.py --setup             # once: write puck.toml, download the models (about 2.6 GB)
+./puck.py --setup             # once: write puck.toml, download the models (about 2.6 GB), make the puck dark when idle
 ./puck.py                     # start a session (muted: press space to begin)
 ./puck.py weekly meeting      # same, transcript named ..._weekly_meeting.md
 ./puck.py -ka board review    # also keep the audio
@@ -214,7 +214,7 @@ Every option has a `--long-form` and a short form made of its initials (`--keep-
 |---|---|---|---|
 | `-h` | `--help` | | Show every option, key and `:` command, with examples. |
 | `-v` | `--version` | | Show the version (from `pyproject.toml`) and exit. Changes per version are in [CHANGELOG.md](CHANGELOG.md). |
-| `-s` | `--setup` | | Write `puck.toml` if it is missing (see [Configuration](#configuration-pucktoml)), then download the models its backend needs into `models/` and exit: Silero VAD, TitaNet large, and Parakeet TDT 0.6B v3 for the chosen backend (MLX, about 2.5 GB, or ONNX int8, about 490 MB). Skips models already there and never overwrites `puck.toml`. Needs the network; nothing else does. Use it on its own. |
+| `-s` | `--setup` | | Write `puck.toml` if it is missing (see [Configuration](#configuration-pucktoml)), then download the models its backend needs into `models/` and exit: Silero VAD, TitaNet large, and Parakeet TDT 0.6B v3 for the chosen backend (MLX, about 2.5 GB, or ONNX int8, about 490 MB). Skips models already there and never overwrites `puck.toml`. If the puck is plugged in, it also saves a dark ring to the puck's flash, so the puck is dark whenever `puck.py` is not running (it still shows a short rainbow at power-up). It refuses if the puck looks mid-session (button mute off or mics muted). Without the puck it skips this step: run `--setup` again later. Needs the network; nothing else does. Use it on its own. |
 | `-o DIR` | `--out DIR` | `recordings` | Folder for the transcript. |
 | `-ka` | `--keep-audio` | off | Also save the audio as a WAV with the same name as the transcript (16 kHz mono). |
 | `-sp N` | `--speakers N` | no limit | At most N speakers. Once N voices are known, no new speakers are added, even during introductions. |
@@ -288,8 +288,8 @@ uv run ruff format . && uv run ruff check . && uv run pytest
 
 `./puck.py` runs fully offline once `--setup` has downloaded the models.
 
-- **Starts muted.** The ring is red and nothing is recorded until you press space (or the puck's button). The transcript clock starts then, so the first line is near `00:00:00` however long you waited. If you stop without ever unmuting, no file is written.
-- **Ring:** green with a bright arc pointing at whoever is talking. All red while muted.
+- **Starts muted.** The ring breathes blue and nothing is recorded until you press space (or the puck's button). The transcript clock starts then, so the first line is near `00:00:00` however long you waited. If you stop without ever unmuting, no file is written.
+- **Ring:** red while recording (red means recording), with a brighter red light pointing at whoever is talking. The red stays on when the room is quiet. Slow breathing blue while muted. Dark when `puck.py` is not running. The small red light in the middle is the chip's own mute light: it is on whenever the mics are cut.
 - **Status line** (bottom of the terminal): `MUTED` (nothing recorded), `INTRO` (recording, introductions on) or `RECORD` (recording, speaker list closed), then the transcript time and what the puck hears. The columns never move.
 - **Mute:** the space bar or the puck's mute button. Both use the chip's hardware mute, so the mics really go silent, and both stay in sync. While recording, the app owns the button. On exit it hands the button back to the firmware.
 - **Introductions and the speaker list:** introductions are on when the session starts, and the status line says `INTRO` once you are recording. Each person says their name ("I'm Jacob", "my name is Jacob Sayles", or just "Jacob Sayles") and their label changes from `Speaker 1` to the name, including lines written before. A short "I'm Jacob" is enough: it names a new speaker, and that person's next longer remark fills in their voice. While introductions are on, a voice that matches nobody becomes a new speaker.
@@ -309,8 +309,8 @@ macOS gives an app silence (all zeros, no error) until it has microphone permiss
 
 ## Troubleshooting
 
-- **You talk but nothing is transcribed.** Microphone permission, see above. Also check the session is unmuted (green ring).
-- **The button does nothing or the ring stays red after a crash.** Unplug and replug the puck, or see [Checking and resetting the puck](#checking-and-resetting-the-puck-xvf_hostpy).
+- **You talk but nothing is transcribed.** Microphone permission, see above. Also check the session is unmuted (red ring, not breathing blue).
+- **The button does nothing or the ring stays red or blue after a crash.** Unplug and replug the puck, or see [Checking and resetting the puck](#checking-and-resetting-the-puck-xvf_hostpy).
 - **Nothing shows up on the Mac.** Check you are in the port next to the headphone jack. If you are, the puck is probably on I2S firmware: flash it (above).
 - **An Espressif device shows up.** You are in the XIAO port. Swap to the other one.
 - **Still nothing, in either port.** Try a cable you know carries data (some USB-C cables only charge), plugged straight into the Mac rather than a hub.

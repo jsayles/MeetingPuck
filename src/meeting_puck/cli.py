@@ -19,7 +19,10 @@ EXAMPLES = [
     ("./puck.py", "start a session (muted: press space to begin)"),
     ("./puck.py weekly meeting", "transcript recordings/YYYYMMDD_HHMM_weekly_meeting.md"),
     ("./puck.py -ka board review", "also keep the audio as a WAV"),
-    ("./puck.py --setup", "write puck.toml and download the models (once)"),
+    (
+        "./puck.py --setup",
+        "write puck.toml, download the models, make the puck dark when idle (once)",
+    ),
 ]
 
 
@@ -66,7 +69,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--setup",
         action="store_true",
         help="write puck.toml if missing (settings, picks thread count for this Mac), "
-        "download the models its backend needs into models/, and exit",
+        "download the models its backend needs into models/, save a dark ring to the "
+        "puck's flash so it is dark when not recording (skipped if no puck), and exit",
     )
     p.add_argument(
         "-o",
@@ -141,6 +145,21 @@ def _setup() -> None:
         raise SystemExit(str(e)) from None
     print(f"backend  {cfg.backend}")
     models.setup(models.needed(cfg))
+    _setup_puck()
+
+
+def _setup_puck() -> None:
+    from meeting_puck.leds import NotIdle, save_dark_default
+
+    try:
+        with xvf.XVF3800.open() as dev:
+            save_dark_default(dev)
+    except xvf.DeviceNotFound:
+        print("puck     not found, skipped (plug it in and run --setup again to make it dark)")
+    except NotIdle as e:
+        raise SystemExit(f"puck     {e}") from None
+    else:
+        print("puck     saved a dark ring to its flash (dark whenever puck.py is not running)")
 
 
 if __name__ == "__main__":

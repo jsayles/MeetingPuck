@@ -6,6 +6,11 @@ Each release is a `vX.Y.Z` git tag with a GitHub release whose notes are that ve
 
 ## [Unreleased]
 
+### Changed
+
+- Ring colors: recording is now a red ring with a brighter red light toward the speaker (red means recording), and muted is a slow breathing blue ring instead of solid red. The red ring stays on when nobody is talking (the firmware's direction mode went dark). The chip's own red mute light in the middle is unchanged.
+- The ring is dark when `puck.py` is not running. On exit the app turns the ring off instead of going back to the firmware's direction ring, which lit up when people talked even though nothing was recording. `--setup` saves the dark ring to the puck's flash, so it is also dark after power-up (undo with `CLEAR_CONFIGURATION 1`).
+
 ### Fixed
 
 - A short introduction ("This is Jacob.") was labelled `Speaker ?` and its name lost. It now names a speaker, and that person's next longer remark gives them a voiceprint.
