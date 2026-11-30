@@ -3,6 +3,8 @@ name = "meeting-puck"
 version = "0.1.0"
 description = "Table-top meeting recorder: ReSpeaker XVF3800 puck, local offline transcription, Markdown transcripts."
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.15"
 dependencies = [
     "libusb-package>=1.0.30.1",
