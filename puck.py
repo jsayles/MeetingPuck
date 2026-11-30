@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Run Meeting Puck commands, like Django's manage.py.
+"""Meeting Puck, like Django's manage.py.
 
-    ./puck.py vadtest
-    ./puck.py ctl VERSION
-    ~/Projects/jsayles/MeetingPuck/puck.py record   # from any folder
+    ./puck.py                      start a session (muted: press space to begin)
+    ./puck.py weekly meeting       titled transcript
+    ./puck.py --help               every option, key and : command
+    ~/Projects/jsayles/MeetingPuck/puck.py   # from any folder
 
 Started with any Python 3, it re-runs itself through `uv run` in this project's
 .venv (syncing dependencies first if needed). The current folder is kept, so

@@ -7,6 +7,7 @@ transcribed so far. The frontmatter (duration, speakers) is filled in at the end
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import re
 from pathlib import Path
@@ -26,9 +27,27 @@ def human(seconds: float) -> str:
     return f"{s // 3600}h {s % 3600 // 60:02d}m"
 
 
-def transcript_path(out_dir: Path, started: dt.datetime) -> Path:
-    """recordings/20261129_1400.md; a second session in the same minute gets _2."""
+def slug(title: str, limit: int = 60) -> str:
+    """ "Weekly meeting!" -> "weekly_meeting". Safe in any file system."""
+    return re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_")[:limit].rstrip("_")
+
+
+def local_timezone_name(when: dt.datetime) -> str:
+    """IANA name (America/Los_Angeles) from macOS's /etc/localtime, else the abbreviation."""
+    try:
+        target = os.readlink("/etc/localtime")
+        if "zoneinfo/" in target:
+            return target.split("zoneinfo/", 1)[1]
+    except OSError:
+        pass
+    return when.tzname() or "local"
+
+
+def transcript_path(out_dir: Path, started: dt.datetime, title: str | None = None) -> Path:
+    """recordings/20261130_1405_weekly_meeting.md; a second one in the same minute gets _2."""
     stem = f"{started:%Y%m%d_%H%M}"
+    if title and slug(title):
+        stem += "_" + slug(title)
     path, n = out_dir / f"{stem}.md", 2
     while path.exists() or path.with_suffix(".wav").exists():
         path = out_dir / f"{stem}_{n}.md"
@@ -37,16 +56,32 @@ def transcript_path(out_dir: Path, started: dt.datetime) -> Path:
 
 
 class TranscriptWriter:
-    def __init__(self, path: Path, started: dt.datetime, model: str, device: str):
+    def __init__(
+        self,
+        path: Path,
+        started: dt.datetime,
+        model: str,
+        device: str,
+        title: str | None = None,
+    ):
+        """`started` should be timezone-aware (datetime.now().astimezone())."""
         self.path = path
         self.started = started
         self.model = model
         self.device = device
+        self.title = title
+        self.timezone = local_timezone_name(started)
         path.parent.mkdir(parents=True, exist_ok=True)
         self._f = path.open("w", encoding="utf-8")
         self._f.write(self._frontmatter(duration=None, speakers=None))
-        self._f.write(f"\n# Meeting {started:%Y-%m-%d %H:%M}\n\n")
+        heading = f"{title}, " if title else "Meeting "
+        self._f.write(f"\n# {heading}{started:%Y-%m-%d %H:%M}\n\n")
         self._flush()
+
+    def discard(self) -> None:
+        """Delete the file (a session that never started recording)."""
+        self._f.close()
+        self.path.unlink(missing_ok=True)
 
     def line(self, t: float, speaker: str, text: str) -> str:
         md = f"**[{hms(t)}] {speaker}:** {text}"
@@ -79,9 +114,12 @@ class TranscriptWriter:
 
     def _frontmatter(self, duration: float | None, speakers: list[str] | None) -> str:
         who = "[" + ", ".join(speakers) + "]" if speakers is not None else "recording"
+        title = f"title: {json.dumps(self.title, ensure_ascii=False)}\n" if self.title else ""
         return (
             "---\n"
-            f"date: {self.started:%Y-%m-%dT%H:%M}\n"
+            f"{title}"
+            f"date: {self.started.isoformat(timespec='minutes')}\n"
+            f"timezone: {self.timezone}\n"
             f"duration: {hms(duration) if duration is not None else 'recording'}\n"
             f"model: {self.model}\n"
             f"device: {self.device}\n"

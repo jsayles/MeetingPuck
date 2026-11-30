@@ -1,4 +1,4 @@
-"""`puck record`: one meeting session.
+"""`./puck.py`: one meeting session.
 
 Threads:
   - audio callback: copies the transcription channel into a queue, nothing else
@@ -6,7 +6,9 @@ Threads:
     LEDs), reads keys, feeds the segmenter, draws the status line
   - worker: transcribes finished segments and writes the Markdown, in order
 
-Time is the audio clock: seconds of audio received since the session started.
+Time is the audio clock: seconds of audio received since launch. A session
+starts muted; the transcript clock starts at the first unmute (`clock.t0`), so
+the first line is near 00:00:00 however long you waited.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ import soundfile as sf
 import usb.core
 
 from meeting_puck import audio
-from meeting_puck.commands import HELP, CommandLine, parse
+from meeting_puck.commands import COMMAND_HELP, CommandLine, parse, table
 from meeting_puck.keys import Keys
 from meeting_puck.leds import Leds
 from meeting_puck.models import PARAKEET, SILERO_VAD, TITANET, require
@@ -60,6 +62,16 @@ class _Note:
     text: str
 
 
+class _Clock:
+    """Audio time of the first unmute. None until recording has started."""
+
+    def __init__(self):
+        self.t0: float | None = None
+
+    def rel(self, t: float) -> float:
+        return max(0.0, t - self.t0) if self.t0 is not None else 0.0
+
+
 class _Console:
     """Transcript lines scroll up; one status line stays at the bottom."""
 
@@ -80,6 +92,7 @@ class _Console:
 def run(
     out_dir: Path,
     keep_audio: bool,
+    title: str | None = None,
     max_speakers: int | None = None,
     max_seconds: float | None = None,
 ) -> None:
@@ -98,9 +111,11 @@ def run(
     segmenter = Segmenter.silero(SILERO_VAD.path, audio.SAMPLE_RATE)
     speakers = SpeakerMap(VoiceEmbedder(TITANET.path), max_speakers=max_speakers)
 
-    started = dt.datetime.now()
-    path = transcript_path(out_dir, started)
-    writer = TranscriptWriter(path, started, transcriber.name, f"reSpeaker XVF3800 (fw {firmware})")
+    started = dt.datetime.now().astimezone()
+    path = transcript_path(out_dir, started, title)
+    writer = TranscriptWriter(
+        path, started, transcriber.name, f"reSpeaker XVF3800 (fw {firmware})", title
+    )
     wav = None
     if keep_audio:
         wav = sf.SoundFile(path.with_suffix(".wav"), "w", audio.SAMPLE_RATE, 1, subtype="PCM_16")
@@ -109,10 +124,11 @@ def run(
     intro = threading.Event()  # introductions mode: on at start, `i` toggles
     intro.set()
     known = KnownNames.load()
+    clock = _Clock()
     work: queue.Queue = queue.Queue()
     worker = threading.Thread(
         target=_worker,
-        args=(work, transcriber, speakers, writer, console, intro, known),
+        args=(work, transcriber, speakers, writer, console, intro, known, clock),
         daemon=True,
     )
     worker.start()
@@ -140,19 +156,21 @@ def run(
             speaker = speakers.get(cmd.number)
             if speaker is None:
                 known_list = ", ".join(s.default_label for s in speakers.speakers) or "none yet"
-                console.line(f"[{hms(now)}] No Speaker {cmd.number} (known: {known_list})")
+                console.line(
+                    f"[{hms(clock.rel(now))}] No Speaker {cmd.number} (known: {known_list})"
+                )
             else:
                 speaker.rename(cmd.text, by_hand=True)
-                console.line(f"[{hms(now)}] Speaker {cmd.number} is {cmd.text}")
+                console.line(f"[{hms(clock.rel(now))}] Speaker {cmd.number} is {cmd.text}")
         elif cmd.action == "merge":
             src = speakers.get(cmd.number)
             src_label = src.label if src else ""
             error = speakers.merge(cmd.number, cmd.target)
             if error:
-                console.line(f"[{hms(now)}] {error}. :sls lists the speakers.")
+                console.line(f"[{hms(clock.rel(now))}] {error}. :sls lists the speakers.")
             else:
                 dst = speakers.get(cmd.target)
-                console.line(f"[{hms(now)}] {src_label} merged into {dst.label}")
+                console.line(f"[{hms(clock.rel(now))}] {src_label} merged into {dst.label}")
         elif cmd.action == "note":
             work.put(_Note(now, cmd.text))
         elif cmd.action == "list":
@@ -164,14 +182,16 @@ def run(
         elif cmd.action == "quit":
             return True
         elif cmd.action == "help":
-            console.line(HELP)
+            for row in table(COMMAND_HELP):
+                console.line(row)
         elif cmd.text:
             console.line(cmd.text)
         return False
 
     angle, speech = 0, False
 
-    print(f"Recording to {path}")
+    print(f"Transcript: {path}")
+    print("MUTED. Press space to start recording.")
     print("[space] mute/unmute   [i] introductions on/off   [q] stop   [:] command (:h help)")
     print('Introductions are on: say your names, e.g. "I\'m Jacob". Press i when done.')
     print("After that no new speakers are added; press i again if someone joins late.\n")
@@ -179,7 +199,7 @@ def run(
     def t_now() -> float:
         return frames / audio.SAMPLE_RATE
 
-    shown_muted = False  # the state last announced (LEDs, console, pause clock)
+    shown_muted = True  # the state last announced (LEDs, console, pause clock); starts muted
 
     def sync_mute(now: float) -> None:
         """Act on a mute change. Does nothing if the state has not really changed."""
@@ -190,18 +210,22 @@ def run(
         if mute.muted:
             leds.muted()
             mute_since = now
-            console.line(f"[{hms(now)}] muted")
+            console.line(f"[{hms(clock.rel(now))}] muted")
         else:
             leds.recording()
-            if mute_since is not None:
-                held_pauses.append((now, now - mute_since))
+            if clock.t0 is None:
+                clock.t0 = now  # first unmute: the transcript starts here, no pause marker
+                console.line("[00:00:00] recording started")
+            else:
+                if mute_since is not None:
+                    held_pauses.append((now, now - mute_since))
+                console.line(f"[{hms(clock.rel(now))}] recording")
             mute_since = None
-            console.line(f"[{hms(now)}] recording")
 
     try:
         leds.start()
-        mute.start()
-        leds.recording()
+        mute.start(muted=True)
+        leds.muted()
         with (
             Keys() as keys,
             sd.InputStream(
@@ -290,11 +314,14 @@ def run(
                         last_status = now
                 elif now - last_status >= STATUS_EVERY_S or last_status < 0:
                     last_status = now
-                    if mute.muted:
-                        status = f"MUTED  {hms(now)}  paused {human(now - (mute_since or now))}"
+                    if clock.t0 is None:
+                        status = "MUTED  press space to start recording"
+                    elif mute.muted:
+                        paused = human(now - (mute_since or now))
+                        status = f"MUTED  {hms(clock.rel(now))}  paused {paused}"
                     else:
                         talk = f"speech {angle:3d}°" if speech else "quiet"
-                        status = f"REC    {hms(now)}  {talk}"
+                        status = f"REC    {hms(clock.rel(now))}  {talk}"
                     if intro.is_set():
                         status += "  INTRO"
                     console.set_status(status)
@@ -309,18 +336,24 @@ def run(
             work.put(_Line(seg, _angles(doa_log, seg)))
         for _, seconds in held_pauses:
             work.put(_Pause(seconds))
-        if mute_since is not None:
+        if mute_since is not None and clock.t0 is not None:
             work.put(_Pause(now - mute_since))
         work.put(None)
         console.set_status("Finishing transcription...")
         worker.join()
-        writer.close(
-            duration=now,
-            speakers=[s.label for s in speakers.speakers],
-            renames={old: new for s in speakers.speakers for old, new in s.renames().items()},
-        )
-        if wav is not None:
-            wav.close()
+        if clock.t0 is None:
+            writer.discard()  # never unmuted: nothing was recorded
+            if wav is not None:
+                wav.close()
+                path.with_suffix(".wav").unlink(missing_ok=True)
+        else:
+            writer.close(
+                duration=clock.rel(now),
+                speakers=[s.label for s in speakers.speakers],
+                renames={old: new for s in speakers.speakers for old, new in s.renames().items()},
+            )
+            if wav is not None:
+                wav.close()
         for step in (leds.stop, mute.stop):
             try:
                 step()
@@ -329,7 +362,10 @@ def run(
         recovered = xvf.io_errors
         xvf.close()
 
-    print(f"\r\033[KSaved {path} ({hms(now)})")
+    if clock.t0 is None:
+        print("\r\033[KNothing recorded.")
+        return
+    print(f"\r\033[KSaved {path} ({hms(clock.rel(now))})")
     if wav is not None:
         print(f"Audio {path.with_suffix('.wav')}")
     if speakers.speakers:
@@ -343,14 +379,14 @@ def _angles(doa_log, seg: Segment) -> list[float]:
     return [a for t, a, sp in doa_log if seg.start <= t <= seg.end and sp]
 
 
-def _worker(work, transcriber, speakers, writer, console, intro, known) -> None:
+def _worker(work, transcriber, speakers, writer, console, intro, known, clock) -> None:
     while (item := work.get()) is not None:
         try:
             if isinstance(item, _Pause):
                 console.line(writer.paused(item.seconds))
                 continue
             if isinstance(item, _Note):
-                console.line(writer.note(item.t, item.text))
+                console.line(writer.note(clock.rel(item.t), item.text))
                 continue
             text = transcriber.transcribe(item.segment.samples, audio.SAMPLE_RATE)
             if not text:
@@ -361,9 +397,10 @@ def _worker(work, transcriber, speakers, writer, console, intro, known) -> None:
             if intro.is_set() and who.speaker is not None and (heard := extract_name(text)):
                 name = known.snap(heard)
                 if name != who.speaker.name and who.speaker.rename(name):
-                    console.line(f"[{hms(seg.start)}] {who.speaker.default_label} is {name}")
-            md = writer.line(seg.start, who.label, text)
+                    when = hms(clock.rel(seg.start))
+                    console.line(f"[{when}] {who.speaker.default_label} is {name}")
+            md = writer.line(clock.rel(seg.start), who.label, text)
             console.line(f"{md}   ({who.detail})")
         except Exception as e:  # keep going; one bad segment must not end the meeting
-            where = hms(item.segment.start) if isinstance(item, _Line) else "?"
+            where = hms(clock.rel(item.segment.start)) if isinstance(item, _Line) else "?"
             console.line(f"(segment at {where} failed: {e})")

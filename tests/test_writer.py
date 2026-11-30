@@ -1,8 +1,9 @@
 import datetime as dt
 
-from meeting_puck.writer import TranscriptWriter, hms, human, transcript_path
+from meeting_puck.writer import TranscriptWriter, hms, human, slug, transcript_path
 
-STARTED = dt.datetime(2026, 11, 29, 14, 0)
+PST = dt.timezone(dt.timedelta(hours=-8), "PST")
+STARTED = dt.datetime(2026, 11, 29, 14, 0, tzinfo=PST)
 
 
 def test_formatting():
@@ -66,3 +67,39 @@ def test_note_is_not_relabelled(tmp_path):
     w.note(65, "Speaker 1 owns the follow-up")
     w.close(duration=70, speakers=["Katie"], renames={"Speaker 1": "Katie"})
     assert "> **[00:01:05] Note:** Speaker 1 owns the follow-up" in w.path.read_text()
+
+
+def test_slug():
+    assert slug("weekly meeting") == "weekly_meeting"
+    assert slug("  Q4 Board / Review!! ") == "q4_board_review"
+    assert slug("Café: 1:1 w/ Katie") == "caf_1_1_w_katie"
+    assert slug("x" * 100) == "x" * 60
+    assert slug("!!!") == ""
+
+
+def test_titled_path_and_collision(tmp_path):
+    first = transcript_path(tmp_path, STARTED, "Weekly meeting")
+    assert first.name == "20261129_1400_weekly_meeting.md"
+    first.write_text("x")
+    second = transcript_path(tmp_path, STARTED, "Weekly meeting")
+    assert second.name == "20261129_1400_weekly_meeting_2.md"
+    assert transcript_path(tmp_path, STARTED, "!!!").name == "20261129_1400.md"
+
+
+def test_frontmatter_has_title_offset_and_timezone(tmp_path):
+    w = TranscriptWriter(
+        transcript_path(tmp_path, STARTED, "weekly meeting"), STARTED, "m", "d", "weekly meeting"
+    )
+    w.close(duration=5, speakers=[])
+    text = w.path.read_text()
+    assert 'title: "weekly meeting"' in text
+    assert "date: 2026-11-29T14:00-08:00" in text
+    assert "\ntimezone: " in text
+    assert "# weekly meeting, 2026-11-29 14:00" in text
+
+
+def test_discard_removes_file(tmp_path):
+    w = TranscriptWriter(transcript_path(tmp_path, STARTED), STARTED, "m", "d")
+    assert w.path.exists()
+    w.discard()
+    assert not w.path.exists()

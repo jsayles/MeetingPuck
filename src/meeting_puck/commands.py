@@ -19,10 +19,29 @@ ESC = "\x1b"
 ENTER = ("\r", "\n")
 BACKSPACE = ("\x7f", "\x08")
 
-HELP = (
-    ":s<N> <name> name   :sm<A> <B> merge A into B   :sls speakers   :note <text>   :q stop   "
-    ":h help   (Esc cancels)"
-)
+# One table for the keys and `:` commands. It builds both `./puck.py -h` and
+# the in-session `:h`, so they cannot drift. Add new keys and commands here.
+KEYS = [
+    ("space", "mute / unmute (a session starts muted: press space to begin)"),
+    ("i", "introductions on / off (off closes the speaker list)"),
+    ("q", "stop (Ctrl-C also stops)"),
+    (":", "open the command line (Enter runs, Esc cancels)"),
+]
+COMMAND_HELP = [
+    (":s<N> <name>", "name speaker N, e.g. :s2 Katie"),
+    (":sm<A> <B>", "merge speaker A into speaker B, e.g. :sm3 1"),
+    (":sls", "list the speakers"),
+    (":note <text>", "add a timestamped note to the transcript"),
+    (":q", "stop recording (also :quit, :wq, :x)"),
+    (":h", "show these commands (also :help)"),
+]
+
+HELP = "   ".join(syntax for syntax, _ in COMMAND_HELP) + "   (Esc cancels)"
+
+
+def table(rows: list[tuple[str, str]], indent: str = "  ") -> list[str]:
+    width = max(len(k) for k, _ in rows)
+    return [f"{indent}{k:<{width}}  {v}" for k, v in rows]
 
 
 @dataclass

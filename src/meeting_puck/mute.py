@@ -1,7 +1,7 @@
 """Mute, owned by the app while it runs.
 
 The built-in button action is switched off at start, so the firmware never
-toggles mute behind our back (that put the two out of sync in the spike).
+toggles mute behind our back (that put the two out of sync in an early test).
 Every input (space bar, the hardware button, later a BLE table button) calls
 toggle(), which sets the real hardware mute line (GPO X0D30). On exit the
 built-in action is restored.
@@ -28,11 +28,12 @@ class MuteController:
         self._button_was_down = False
         self.muted = False
 
-    def start(self) -> None:
+    def start(self, muted: bool = True) -> None:
+        """Take over the button. Sessions start muted: nothing is recorded by surprise."""
         self._saved_function = int(self.dev.read("MUTE_FUNCTION_ENABLE")[0])
         self.dev.write("MUTE_FUNCTION_ENABLE", 0)
         self.dev.read("GPI_EVENT_PENDING_ALL")  # clear stale presses
-        self.set(False)
+        self.set(muted)
 
     def stop(self) -> None:
         self.set(False)

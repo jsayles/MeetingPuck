@@ -2,7 +2,6 @@
 
 A table-top meeting recorder. A Seeed ReSpeaker XVF3800 USB 4-Mic Array plugs into a Mac over USB. A Python app on the Mac records the processed audio, transcribes it locally (fully offline), and writes Markdown transcripts. The XMOS XVF3800 chip on the board does the audio processing (beamforming, echo cancellation, noise suppression, direction of arrival, voice activity, LED ring, mute).
 
-The app is not built yet. This README covers getting the puck ready.
 
 ## Hardware
 
@@ -126,25 +125,47 @@ reSpeaker XVF3800 4-Mic Array:
   Transport: USB
 ```
 
-Read the firmware version. Use Seeed's Python host script (next section), since the prebuilt Mac binary is out of date:
+Read the firmware version with Seeed's Python host script (see [Checking and resetting the puck](#checking-and-resetting-the-puck-xvf_hostpy)):
 
 ```sh
 uv run --no-project --python 3.15 --with pyusb --with libusb-package \
-  python -I reSpeaker_XVF3800_USB_4MIC_ARRAY/python_control/xvf_host.py VERSION
+  python -I vendor/reSpeaker_XVF3800_USB_4MIC_ARRAY/python_control/xvf_host.py VERSION
 ```
 
 ```
 VERSION: [2, 1, 1]
 ```
 
-## Talking to the puck: `xvf_host`
+## Checking and resetting the puck: `xvf_host.py`
 
-Seeed provides two host-control tools in their repo:
+`puck.py` talks to the chip itself and puts it back the way it found it when it exits. You only need a separate tool when something is off, or to look under the hood. Seeed's `xvf_host.py` reads and writes any of the chip's settings over the same USB cable.
 
-- `host_control/mac_arm64/xvf_host`, a prebuilt binary. Its command list is **older than firmware v2.1.1**. It reads `VERSION` but does not know `DOA_VALUE`, `LED_RING_COLOR`, `MUTE_FUNCTION_ENABLE`, or LED mode 5.
-- `python_control/xvf_host.py`, which knows the full v2.1.1 command set. Use this one.
+**When you need it**
 
-The `uv run` line above runs the Python script in a throwaway environment, so nothing is installed on the host. `libusb-package` provides libusb, so Homebrew's libusb is not needed. `xvf_host.py -l` lists every command.
+- **Check the firmware version**, after flashing or before reporting a problem (`VERSION`).
+- **The puck's button does nothing, or the ring stays red, after `puck.py` crashed.** While recording, the app switches the button's built-in mute action off and drives mute and the LEDs itself. A crash can leave it that way. None of this is saved to the chip's flash, so **unplugging and replugging the puck also fixes it**. The commands below fix it without unplugging.
+- **Mute or LEDs in a strange state** while experimenting.
+- **Debugging:** read the direction of arrival, the mute line or the button while something misbehaves.
+- **Saving or clearing settings** in the chip's flash (rarely needed; `puck.py` never saves anything).
+
+**How to run it**
+
+Get Seeed's repo once with `scripts/fetch_vendor.sh` (it lands in `vendor/`, outside git). Then, from the project folder:
+
+```sh
+alias xvf='uv run --no-project --python 3.15 --with pyusb --with libusb-package python -I vendor/reSpeaker_XVF3800_USB_4MIC_ARRAY/python_control/xvf_host.py'
+
+xvf VERSION                          # firmware version, e.g. [2, 1, 1]
+xvf -l                               # list every command
+xvf MUTE_FUNCTION_ENABLE --values 1  # give the button its mute action back
+xvf GPO_WRITE_VALUE --values 30 0    # unmute the mics
+xvf LED_EFFECT --values 4            # ring back to the default direction mode
+xvf DOA_VALUE                        # direction of arrival and speech flag
+```
+
+`uv run --no-project` builds a throwaway environment, so nothing is installed on the host, and `libusb-package` supplies libusb (no Homebrew libusb needed). Write values with `--values`, decimal or `0x` hex.
+
+Seeed also ships a prebuilt binary, `host_control/mac_arm64/xvf_host`, but its command list is **older than firmware v2.1.1**: it reads `VERSION` but does not know `DOA_VALUE`, `LED_RING_COLOR`, `MUTE_FUNCTION_ENABLE` or LED mode 5. Use the Python script.
 
 Commands this project uses:
 
@@ -165,7 +186,7 @@ Commands this project uses:
 | `LED_RING_COLOR` | read/write | 12 colors, one per LED, for ring mode |
 | `SAVE_CONFIGURATION 1` / `CLEAR_CONFIGURATION 1` | write | Save settings to flash / restore defaults |
 
-Write values with `--values`, e.g. `xvf_host.py LED_COLOR --values 0x00FF00`.
+To use a new command inside `puck.py`, copy its IDs from `xvf -l` into `COMMANDS` in `src/meeting_puck/xvf.py`.
 
 ## Running it
 
@@ -174,29 +195,37 @@ Everything Python lives in the project: `uv` creates `.venv/` from `pyproject.to
 `./puck.py` is the entry point, like Django's `manage.py`. It hands itself to `uv run`, so it always uses the project's `.venv` (created and synced on first run). It works from any folder and keeps that folder as the current directory, so output lands where you run it.
 
 ```sh
-./puck.py setup          # once: download the models into models/ (about 590 MB)
-./puck.py record         # record a meeting to recordings/YYYYMMDD_HHMM.md
-./puck.py --help         # list commands; ./puck.py <command> --help for its options
+./puck.py --setup             # once: download the models into models/ (about 590 MB)
+./puck.py                     # start a session (muted: press space to begin)
+./puck.py weekly meeting      # same, transcript named ..._weekly_meeting.md
+./puck.py -ka board review    # also keep the audio
+./puck.py -h                  # every option, key and : command
 ```
 
-### Commands and options
+### Options
 
-Every command and option is listed here. `./puck.py <command> --help` shows the same.
+```
+./puck.py [TITLE WORDS...] [options]
+```
 
-**`record`**: record a meeting to a Markdown transcript (see [Recording a meeting](#recording-a-meeting)).
+Every option has a `--long-form` and a short form made of its initials (`--keep-audio` / `-ka`). `./puck.py -h` shows the same list, plus the keys and `:` commands below.
 
-| Option | Default | Meaning |
-|---|---|---|
-| `--out DIR` | `recordings` | Folder for the transcript. Files are named `YYYYMMDD_HHMM.md` (`_2` for a second session in the same minute). |
-| `--keep-audio` | off | Also save the audio as `YYYYMMDD_HHMM.wav` beside the transcript (16 kHz mono). |
-| `--speakers N` | no cap | At most N speakers. Once N voices are known, no new speakers are added even during introductions. |
-| `--seconds S` | none | Stop by itself after S seconds. For testing. |
+| Short | Long | Default | Meaning |
+|---|---|---|---|
+| `-h` | `--help` | | Show every option, key and `:` command, with examples. |
+| `-s` | `--setup` | | Download the models (Silero VAD, Parakeet TDT 0.6B v3 int8, TitaNet large) into `models/` and exit. Skips models already there. Needs the network; nothing else does. Use it on its own. |
+| `-o DIR` | `--out DIR` | `recordings` | Folder for the transcript. |
+| `-ka` | `--keep-audio` | off | Also save the audio as a WAV with the same name as the transcript (16 kHz mono). |
+| `-sp N` | `--speakers N` | no limit | At most N speakers. Once N voices are known, no new speakers are added, even during introductions. |
+| `-ms S` | `--max-seconds S` | run until stopped | Stop by itself after S seconds. For testing. |
 
-Keys while recording:
+**Title words.** Anything that is not an option is the meeting title. `./puck.py weekly meeting` writes `recordings/20261130_1405_weekly_meeting.md`: the title is lowercased, anything other than letters and digits becomes `_`, and it is cut at 60 characters. Without a title the file is `recordings/20261130_1405.md`. A second session in the same minute gets `_2`. The title also goes into the frontmatter (`title:`) and the heading.
+
+### Keys and `:` commands while recording
 
 | Key | Action |
 |---|---|
-| `space` | Mute / unmute |
+| `space` | Mute / unmute. **A session starts muted**: press space to begin recording. |
 | `i` | Introductions on / off (closes or reopens the speaker list) |
 | `q` | Stop (Ctrl-C also stops) |
 | `:` | Open the command line (vi style). Recording keeps going while you type. |
@@ -212,47 +241,13 @@ Command line: speaker commands all start with `s`. Type the command after `:`, t
 | `:q` | Stop recording (also `:quit`, `:wq`, `:x`). |
 | `:h` | Show the commands (also `:help`). |
 
-**`setup`**: download the local models into `models/` (Silero VAD, Parakeet TDT 0.6B v3 int8, TitaNet large). Skips models already there. Needs the network; nothing else does.
-
-| Option | Default | Meaning |
-|---|---|---|
-| `--vad-only` | off | Only the small Silero VAD model (enough for `vadtest`). |
-
-**`ctl COMMAND [VALUES...]`**: read one XVF3800 control value, or write it when values are given. Values are decimal or `0x` hex.
-
-```sh
-./puck.py ctl VERSION
-./puck.py ctl DOA_VALUE
-./puck.py ctl LED_COLOR 0x00FF00
-```
-
-Known commands: the ones in the [command table](#talking-to-the-puck-xvf_host) below plus a few more. An unknown name prints the full list. To add one, copy its IDs from `xvf_host.py -l` into `COMMANDS` in `src/meeting_puck/xvf.py`.
-
-**`spike`**: hardware check. Records to WAV while logging DoA, VAD, mute line and button state, then prints a summary.
-
-| Option | Default | Meaning |
-|---|---|---|
-| `--seconds S` | `30` | How long to record. |
-| `--out DIR` | `recordings` | Output folder for `spike-*.wav` and `spike-*.csv`. |
-| `--mute-test` | off | The Mac mutes the puck from 10 s to 13 s, to check the audio really goes silent. |
-
-**`vadtest`**: guided test of the chip's speech detection. The terminal walks you through quiet, talk, noise and music phases (about 90 s), then compares the chip's speech signals with Silero VAD.
-
-| Option | Default | Meaning |
-|---|---|---|
-| `--out DIR` | `recordings` | Output folder for `vadtest-*.wav` and `vadtest-*.csv`. |
-| `--no-music` | off | Skip the music phase. |
-| `--scale X` | `1` | Multiply every phase length, e.g. `0.15` for a quick plumbing check. |
-
-**Other scripts**
+### Other scripts and settings
 
 | Script | Meaning |
 |---|---|
-| `scripts/fetch_vendor.sh` | Clone or update Seeed's repo into `vendor/` (firmware images, reference tools). |
+| `scripts/fetch_vendor.sh` | Clone or update Seeed's repo into `vendor/` (firmware images, `xvf_host.py`). |
 
-**Environment variables**
-
-| Variable | Default | Meaning |
+| Environment variable | Default | Meaning |
 |---|---|---|
 | `PUCK_MODELS` | `<project>/models` | Where models are stored and read. |
 | `PUCK_NAMES` | `<project>/names.txt` | The known-names list. |
@@ -271,29 +266,34 @@ Dev checks:
 uv run ruff format . && uv run ruff check . && uv run pytest
 ```
 
+`tests/test_cli.py` fails if an option, key or `:` command is missing from `-h` or from this README.
+
 ### Recording a meeting
 
-`./puck.py record` runs fully offline once `setup` has downloaded the models.
+`./puck.py` runs fully offline once `--setup` has downloaded the models.
 
+- **Starts muted.** The ring is red and nothing is recorded until you press space (or the puck's button). The transcript clock starts then, so the first line is near `00:00:00` however long you waited. If you stop without ever unmuting, no file is written.
 - **Ring:** green with a bright arc pointing at whoever is talking. All red while muted.
 - **Mute:** the space bar or the puck's mute button. Both use the chip's hardware mute, so the mics really go silent, and both stay in sync. While recording, the app owns the button. On exit it hands the button back to the firmware.
-- **Introductions and the speaker list:** introductions are on when recording starts, and the status line shows `INTRO`. Each person says their name ("I'm Jacob", "my name is Jacob Sayles", or just "Jacob Sayles") and their label changes from `Speaker 1` to the name, including lines written before. While introductions are on, a voice that matches nobody becomes a new speaker.
+- **Introductions and the speaker list:** introductions are on when the session starts, and the status line shows `INTRO`. Each person says their name ("I'm Jacob", "my name is Jacob Sayles", or just "Jacob Sayles") and their label changes from `Speaker 1` to the name, including lines written before. While introductions are on, a voice that matches nobody becomes a new speaker.
 - **Press `i` when everyone has introduced themselves.** That closes the speaker list: no new speakers are guessed after that. A remark goes to the closest known voice if it is close enough, otherwise it is labelled `Speaker ?`, so a stranger's words (someone in the next room, a video) are never put in a real person's mouth. If someone joins late, press `i`, they introduce themselves, press `i` again.
 - **Fix a name by hand:** `:sls` shows the speaker numbers, `:s2 Katie` names Speaker 2. Use it when a name was misheard or someone did not introduce themselves. If one person was split into two speakers, `:sm3 1` merges them.
 - **Spelling:** put known names in `names.txt` next to `puck.py`, one per line. A heard name close to a listed one takes the listed spelling (Parakeet hears "Jacob Sales", the transcript says "Jacob Sayles"); a first name alone also matches. `names.txt` stays out of git.
 - **Distant voices:** speech from another room transcribes badly and matches nobody well. With the speaker list closed it shows as `Speaker ?`.
 - **Stop:** `q` or Ctrl-C. The transcript is written line by line as you go, so even a crash keeps what was said.
 - **Transcript:** each line has a timestamp and a speaker label such as `Speaker 1 (~45°)`. Speakers are told apart by voice (TitaNet voiceprints), so someone who moves keeps their label. The angle is the direction the voice came from. Very short remarks fall back to direction. `Speaker ?` means no confident match. Muted stretches show as `*[paused 3m 12s]*`.
+- **Frontmatter:** `title` (if given), `date` in local time with its UTC offset (`2026-11-30T14:05-08:00`), `timezone` (`America/Los_Angeles`), `duration`, `model`, `device` and `speakers`.
 
 How it works: the XVF3800 does the audio processing and direction finding. Silero VAD decides where speech starts and stops (a guided test showed the chip's own speech signals also fire on typing and tapping). Parakeet TDT 0.6B v3 transcribes each segment on the CPU, about 30 times faster than real time on an M2 Max. NeMo TitaNet large computes a voiceprint per segment to tell speakers apart.
 
 ### Microphone permission
 
-macOS gives an app silence (all zeros, no error) until it has microphone permission. The first run from a new terminal app should ask. If the spike shows `level ... -120.0 dB` on both channels, open **System Settings > Privacy & Security > Microphone**, turn on the terminal app you run it from (Terminal, iTerm, Visual Studio Code), then quit and reopen that app.
+macOS gives an app silence (all zeros, no error) until it has microphone permission. The first run from a new terminal app should ask. If you unmute and talk but nothing is ever transcribed, open **System Settings > Privacy & Security > Microphone**, turn on the terminal app you run it from (Terminal, iTerm, Visual Studio Code), then quit and reopen that app.
 
 ## Troubleshooting
 
-- **Audio is silent (-120 dB) but DoA works.** Microphone permission, see above.
+- **You talk but nothing is transcribed.** Microphone permission, see above. Also check the session is unmuted (green ring).
+- **The button does nothing or the ring stays red after a crash.** Unplug and replug the puck, or see [Checking and resetting the puck](#checking-and-resetting-the-puck-xvf_hostpy).
 - **Nothing shows up on the Mac.** Check you are in the port next to the headphone jack. If you are, the puck is probably on I2S firmware: flash it (above).
 - **An Espressif device shows up.** You are in the XIAO port. Swap to the other one.
 - **Still nothing, in either port.** Try a cable you know carries data (some USB-C cables only charge), plugged straight into the Mac rather than a hub.

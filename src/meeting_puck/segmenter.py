@@ -1,7 +1,7 @@
 """Cut the audio stream into speech segments with Silero VAD (via sherpa-onnx).
 
 The chip does the audio processing and direction finding. Silero only decides
-where speech starts and stops: the 2026-11-29 vadtest showed the chip's speech
+where speech starts and stops: a guided test on 2026-11-29 showed the chip's speech
 signals fire on typing, tapping and paper (81 to 91%), Silero on none of it.
 
 Audio reaches the VAD after a short delay. When the mute button is pressed,

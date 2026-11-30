@@ -1,4 +1,10 @@
-"""Command line entry point: `puck <command>`."""
+"""Command line: `./puck.py [TITLE WORDS...] [options]`.
+
+Every option has a --long-form and a short form made of its initials
+(--keep-audio / -ka). Every option, key and `:` command must show in `-h`:
+options through their help= text, keys and `:` commands through the table in
+commands.py. README.md documents the same list.
+"""
 
 from __future__ import annotations
 
@@ -6,120 +12,106 @@ import argparse
 from pathlib import Path
 
 from meeting_puck import xvf
+from meeting_puck.commands import COMMAND_HELP, KEYS, table
 from meeting_puck.models import ModelMissing
 
-
-def _parse_number(text: str) -> int | float:
-    if text.lower().startswith("0x"):
-        return int(text, 16)
-    try:
-        return int(text)
-    except ValueError:
-        return float(text)
+EXAMPLES = [
+    ("./puck.py", "start a session (muted: press space to begin)"),
+    ("./puck.py weekly meeting", "transcript recordings/YYYYMMDD_HHMM_weekly_meeting.md"),
+    ("./puck.py -ka board review", "also keep the audio as a WAV"),
+    ("./puck.py --setup", "download the models (once)"),
+]
 
 
-def cmd_ctl(args: argparse.Namespace) -> None:
-    name = args.command.upper()
-    if name not in xvf.COMMANDS:
-        known = ", ".join(sorted(xvf.COMMANDS))
-        raise SystemExit(f"Unknown command {name}. Known: {known}")
-    with xvf.XVF3800.open() as dev:
-        if args.values:
-            dev.write(name, *(_parse_number(v) for v in args.values))
-            print(f"{name} <- {' '.join(args.values)}")
-        else:
-            print(f"{name}: {list(dev.read(name))}")
-
-
-def cmd_spike(args: argparse.Namespace) -> None:
-    from meeting_puck import spike
-
-    spike.run(seconds=args.seconds, out_dir=args.out, mute_test=args.mute_test)
-
-
-def cmd_setup(args: argparse.Namespace) -> None:
-    from meeting_puck import models
-
-    models.setup(models.ALL if not args.vad_only else (models.SILERO_VAD,))
-
-
-def cmd_record(args: argparse.Namespace) -> None:
-    from meeting_puck import session
-
-    session.run(
-        out_dir=args.out,
-        keep_audio=args.keep_audio,
-        max_speakers=args.speakers,
-        max_seconds=args.seconds,
+def epilog() -> str:
+    return "\n".join(
+        [
+            "examples:",
+            *table(EXAMPLES),
+            "",
+            "keys while recording:",
+            *table(KEYS),
+            "",
+            "commands (type : first, Enter runs, Esc cancels):",
+            *table(COMMAND_HELP),
+            "",
+            "Full reference: README.md",
+        ]
     )
 
 
-def cmd_vadtest(args: argparse.Namespace) -> None:
-    from meeting_puck import vadtest
-
-    vadtest.run(out_dir=args.out, music=not args.no_music, scale=args.scale)
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(prog="puck.py", description="Meeting Puck")
-    sub = parser.add_subparsers(dest="cmd", required=True)
-
-    p = sub.add_parser("ctl", help="read or write one XVF3800 control value")
-    p.add_argument("command", help="e.g. VERSION, DOA_VALUE, LED_COLOR")
-    p.add_argument("values", nargs="*", help="values to write (decimal or 0x hex)")
-    p.set_defaults(func=cmd_ctl)
-
-    p = sub.add_parser("spike", help="record to WAV while logging DoA, VAD and mute")
-    p.add_argument("--seconds", type=float, default=30, help="how long to record (default 30)")
-    p.add_argument(
-        "--out", type=Path, default=Path("recordings"), help="output folder (default recordings)"
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="puck.py",
+        description="Meeting Puck: record a meeting from the puck to a Markdown transcript, "
+        "fully offline.",
+        epilog=epilog(),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        allow_abbrev=False,
     )
     p.add_argument(
-        "--mute-test",
-        action="store_true",
-        help="mute from the Mac between 10 s and 13 s to check the audio goes silent",
+        "title",
+        nargs="*",
+        help="optional meeting title, added to the file name (e.g. weekly meeting)",
     )
-    p.set_defaults(func=cmd_spike)
-
-    p = sub.add_parser("setup", help="download the local models into models/ (once)")
-    p.add_argument("--vad-only", action="store_true", help="only the small Silero VAD model")
-    p.set_defaults(func=cmd_setup)
-
-    p = sub.add_parser("record", help="record a meeting to a Markdown transcript")
     p.add_argument(
+        "-s", "--setup", action="store_true", help="download the models into models/ and exit"
+    )
+    p.add_argument(
+        "-o",
         "--out",
         type=Path,
         default=Path("recordings"),
-        help="folder for the transcript (default recordings)",
+        metavar="DIR",
+        help="folder for the transcript (default: recordings)",
     )
-    p.add_argument("--keep-audio", action="store_true", help="also save a WAV beside it")
     p.add_argument(
+        "-ka",
+        "--keep-audio",
+        action="store_true",
+        help="also save the audio as a WAV beside the transcript (default: off)",
+    )
+    p.add_argument(
+        "-sp",
         "--speakers",
         type=int,
-        default=None,
-        help="at most this many speakers (optional cap; default no cap)",
+        metavar="N",
+        help="at most N speakers (default: no limit)",
     )
     p.add_argument(
-        "--seconds", type=float, default=None, help="stop by itself after this long (for testing)"
-    )
-    p.set_defaults(func=cmd_record)
-
-    p = sub.add_parser("vadtest", help="guided test of the chip's speech detection")
-    p.add_argument(
-        "--out", type=Path, default=Path("recordings"), help="output folder (default recordings)"
-    )
-    p.add_argument("--no-music", action="store_true", help="skip the music phase")
-    p.add_argument(
-        "--scale",
+        "-ms",
+        "--max-seconds",
         type=float,
-        default=1.0,
-        help="multiply every phase length, e.g. 0.15 for a quick check (default 1)",
+        metavar="S",
+        help="stop by itself after S seconds, for testing (default: run until stopped)",
     )
-    p.set_defaults(func=cmd_vadtest)
+    return p
 
-    args = parser.parse_args()
+
+def main(argv: list[str] | None = None) -> None:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    title = " ".join(args.title).strip() or None
+
+    if args.setup:
+        recording_opts = args.keep_audio or args.speakers or args.max_seconds
+        if title or recording_opts or args.out != Path("recordings"):
+            parser.error("--setup only downloads models; use it on its own")
+        from meeting_puck import models
+
+        models.setup(models.ALL)
+        return
+
+    from meeting_puck import session
+
     try:
-        args.func(args)
+        session.run(
+            out_dir=args.out,
+            keep_audio=args.keep_audio,
+            title=title,
+            max_speakers=args.speakers,
+            max_seconds=args.max_seconds,
+        )
     except (xvf.DeviceNotFound, ModelMissing) as e:
         raise SystemExit(str(e)) from None
     except KeyboardInterrupt:

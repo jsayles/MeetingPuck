@@ -41,7 +41,7 @@ class Clock:
 def test_start_takes_over_and_stop_restores():
     puck = FakePuck()
     m = MuteController(puck)
-    m.start()
+    m.start(muted=False)
     assert puck.function == 0 and not m.muted
     m.toggle()
     m.stop()
@@ -51,7 +51,7 @@ def test_start_takes_over_and_stop_restores():
 def test_space_and_button_share_state():
     puck, clock = FakePuck(), Clock()
     m = MuteController(puck, clock)
-    m.start()
+    m.start(muted=False)
     assert m.toggle() is True  # space bar
     clock.t += 1
     puck.pending = 1  # button press
@@ -62,7 +62,7 @@ def test_space_and_button_share_state():
 def test_one_press_seen_twice_toggles_once():
     puck, clock = FakePuck(), Clock()
     m = MuteController(puck, clock)
-    m.start()
+    m.start(muted=False)
     puck.pending, puck.button = 1, True  # event and live pin in the same poll
     assert m.poll_button() and m.muted
     clock.t += 0.05
@@ -91,7 +91,7 @@ def test_stale_read_back_does_not_flip_state():
     clock = Clock()
     puck = LaggyPuck(clock)
     m = MuteController(puck, clock)
-    m.start()
+    m.start(muted=False)
     clock.t += 1
     assert m.toggle() is True  # space: mute
     clock.t += 5
@@ -101,3 +101,12 @@ def test_stale_read_back_does_not_flip_state():
     assert m.refresh() is False  # inside the settle window: not re-read
     clock.t += 1
     assert m.refresh() is False  # after settling the chip agrees
+
+
+def test_session_starts_muted_by_default():
+    puck = FakePuck()
+    m = MuteController(puck)
+    m.start()
+    assert m.muted and puck.mute_line == 1
+    m.stop()
+    assert puck.mute_line == 0 and puck.function == 1
