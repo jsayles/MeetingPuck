@@ -23,6 +23,7 @@ matched itself at only 0.25 to 0.41, which made six speakers out of one reader.
 from __future__ import annotations
 
 import math
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -71,7 +72,9 @@ class VoiceEmbedder:
 @dataclass
 class Speaker:
     number: int
-    name: str | None = None  # learned during introductions
+    name: str | None = None  # learned during introductions or set with :sN
+    name_locked: bool = False  # set by hand: introductions will not change it
+    former_labels: list[str] = field(default_factory=list)  # labels used in earlier lines
     centroid: np.ndarray | None = None  # unit vector, None until heard long enough
     voice_count: int = 0
     last_angle: float | None = None
@@ -84,6 +87,20 @@ class Speaker:
     @property
     def default_label(self) -> str:
         return f"Speaker {self.number}"
+
+    def rename(self, name: str, by_hand: bool = False) -> bool:
+        """Give this speaker a name. Returns False if a hand-set name blocks it."""
+        if self.name_locked and not by_hand:
+            return False
+        if self.label != name and self.label not in self.former_labels:
+            self.former_labels.append(self.label)
+        self.name = name
+        self.name_locked = self.name_locked or by_hand
+        return True
+
+    def renames(self) -> dict[str, str]:
+        """Earlier labels of this speaker mapped to the final one."""
+        return {old: self.label for old in self.former_labels if old != self.label}
 
     def add_voice(self, v: np.ndarray) -> None:
         total = v if self.centroid is None else self.centroid * self.voice_count + v
@@ -119,6 +136,38 @@ class SpeakerMap:
     max_speakers: int | None = None  # optional cap while the roster is open
     open: bool = True  # new voices may become new speakers
     speakers: list[Speaker] = field(default_factory=list)
+    # Numbers are never reused: a merged-away "Speaker 3" must not come back as
+    # a different person, or the relabel at close would move their lines.
+    _next_number: int = 1
+    # assign() runs on the transcription worker, merge() on the main loop.
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def get(self, number: int) -> Speaker | None:
+        return next((s for s in self.speakers if s.number == number), None)
+
+    def merge(self, src_number: int, dst_number: int) -> str | None:
+        """Fold speaker src into dst (:m3 1). Returns an error message or None."""
+        with self._lock:
+            src, dst = self.get(src_number), self.get(dst_number)
+            if src is None or dst is None:
+                missing = src_number if src is None else dst_number
+                return f"No Speaker {missing}"
+            if src is dst:
+                return "Cannot merge a speaker into itself"
+            if src.centroid is not None:
+                if dst.centroid is None:
+                    dst.centroid, dst.voice_count = src.centroid, src.voice_count
+                else:
+                    total = dst.centroid * dst.voice_count + src.centroid * src.voice_count
+                    dst.centroid = total / (np.linalg.norm(total) + 1e-9)
+                    dst.voice_count += src.voice_count
+            for label in [*src.former_labels, src.label]:
+                if label != dst.label and label not in dst.former_labels:
+                    dst.former_labels.append(label)
+            if src.last_t > dst.last_t:
+                dst.last_t, dst.last_angle = src.last_t, src.last_angle
+            self.speakers.remove(src)
+            return None
 
     @property
     def accepting(self) -> bool:
@@ -128,10 +177,16 @@ class SpeakerMap:
         self, samples: np.ndarray, sample_rate: int, t: float, angles: list[float]
     ) -> Assignment:
         angle = circular_mean(angles)
-        if len(samples) / sample_rate >= self.min_voice_s:
-            result = self._by_voice(self.embed(samples, sample_rate), angle)
-        else:
-            result = self._by_direction(angle)
+        voice = (
+            self.embed(samples, sample_rate)
+            if len(samples) / sample_rate >= self.min_voice_s
+            else None
+        )
+        with self._lock:
+            return self._assign(voice, t, angle)
+
+    def _assign(self, voice: np.ndarray | None, t: float, angle: float | None) -> Assignment:
+        result = self._by_voice(voice, angle) if voice is not None else self._by_direction(angle)
         if result.speaker is not None:
             result.speaker.last_t = t
             if angle is not None:
@@ -154,7 +209,8 @@ class SpeakerMap:
             if nearest is not None and best >= self.closed_floor:
                 return Assignment(nearest, angle, "closest voice", best)
             return Assignment(None, angle, "no match", best)
-        speaker = Speaker(len(self.speakers) + 1)
+        speaker = Speaker(self._next_number)
+        self._next_number += 1
         speaker.add_voice(v)
         self.speakers.append(speaker)
         return Assignment(speaker, angle, "new voice", best)

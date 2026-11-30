@@ -53,6 +53,11 @@ class TranscriptWriter:
         self._write(md + "\n\n")
         return md
 
+    def note(self, t: float, text: str) -> str:
+        md = f"> **[{hms(t)}] Note:** {text}"
+        self._write(md + "\n\n")
+        return md
+
     def paused(self, seconds: float) -> str:
         md = f"*[paused {human(seconds)}]*"
         self._write(md + "\n\n")
@@ -61,13 +66,14 @@ class TranscriptWriter:
     def close(
         self, duration: float, speakers: list[str], renames: dict[str, str] | None = None
     ) -> None:
-        """Fill in the frontmatter and rename "Speaker N" lines written before a name was known."""
+        """Fill in the frontmatter and relabel lines written under an earlier label."""
         self._f.close()
         body = self.path.read_text(encoding="utf-8")
         end = body.index("\n---\n", 4) + len("\n---\n")
         body = body[end:]
         if renames:
-            pattern = re.compile(r"^(\*\*\[[\d:]+\] )(Speaker \d+)(?=[ :])", re.MULTILINE)
+            # Only the label at the start of a line: "**[00:00:01] Speaker 1 (~43°):**".
+            pattern = re.compile(r"^(\*\*\[[\d:]+\] )(.+?)(?= \(~\d+°\):\*\*|:\*\*)", re.MULTILINE)
             body = pattern.sub(lambda m: m.group(1) + renames.get(m.group(2), m.group(2)), body)
         self.path.write_text(self._frontmatter(duration, speakers) + body, encoding="utf-8")
 

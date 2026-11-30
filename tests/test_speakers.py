@@ -99,3 +99,43 @@ def test_max_speakers_cap():
     m.assign(clip("bob"), SR, 1, [])
     third = m.assign(clip("carol"), SR, 2, [])
     assert third.speaker is None and len(m.speakers) == 2
+
+
+def test_hand_rename_wins_over_introductions():
+    m = SpeakerMap(fake_embed)
+    s = m.assign(clip("alice"), SR, 0, []).speaker
+    assert s.rename("Jacob Sales")  # heard during introductions
+    assert s.rename("Katie", by_hand=True)  # :s1 Katie
+    assert not s.rename("Someone Else")  # a later introduction cannot undo it
+    assert s.label == "Katie"
+    assert s.renames() == {"Speaker 1": "Katie", "Jacob Sales": "Katie"}
+
+
+def test_merge_folds_labels_and_voice():
+    m = SpeakerMap(fake_embed)
+    a = m.assign(clip("alice"), SR, 0, [40]).speaker
+    b = m.assign(clip("bob"), SR, 5, [200]).speaker
+    b.rename("Jacob Sales")
+    assert m.merge(2, 1) is None
+    assert [s.number for s in m.speakers] == [1]
+    assert a.renames() == {"Speaker 2": "Speaker 1", "Jacob Sales": "Speaker 1"}
+    assert round(a.last_angle) == 200  # most recent direction kept
+    # The merged voiceprint now sits between both voices.
+    assert m.assign(clip("bob"), SR, 9, []).speaker is a
+
+
+def test_merge_errors():
+    m = SpeakerMap(fake_embed)
+    m.assign(clip("alice"), SR, 0, [])
+    assert m.merge(1, 1) == "Cannot merge a speaker into itself"
+    assert m.merge(5, 1) == "No Speaker 5"
+
+
+def test_numbers_are_not_reused_after_merge():
+    m = SpeakerMap(fake_embed)
+    m.assign(clip("alice"), SR, 0, [])
+    m.assign(clip("bob"), SR, 1, [])
+    m.merge(2, 1)
+    m.open = True
+    VOICES["dave"] = np.array([0.0, -1.0, 0.0])
+    assert m.assign(clip("dave"), SR, 2, []).speaker.number == 3

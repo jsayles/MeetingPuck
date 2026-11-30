@@ -25,6 +25,7 @@ import soundfile as sf
 import usb.core
 
 from meeting_puck import audio
+from meeting_puck.commands import HELP, CommandLine, parse
 from meeting_puck.keys import Keys
 from meeting_puck.leds import Leds
 from meeting_puck.models import PARAKEET, SILERO_VAD, TITANET, require
@@ -51,6 +52,12 @@ class _Line:
 @dataclass
 class _Pause:
     seconds: float
+
+
+@dataclass
+class _Note:
+    t: float
+    text: str
 
 
 class _Console:
@@ -124,10 +131,48 @@ def run(
     held_pauses: list[tuple[float, float]] = []  # (unmute time, paused seconds)
     usb_failures = 0
     last_status = 0.0
+    cmdline = CommandLine()
+
+    def run_command(line: str, now: float) -> bool:
+        """Run one `:` command. Returns True to stop recording."""
+        cmd = parse(line)
+        if cmd.action == "name":
+            speaker = speakers.get(cmd.number)
+            if speaker is None:
+                known_list = ", ".join(s.default_label for s in speakers.speakers) or "none yet"
+                console.line(f"[{hms(now)}] No Speaker {cmd.number} (known: {known_list})")
+            else:
+                speaker.rename(cmd.text, by_hand=True)
+                console.line(f"[{hms(now)}] Speaker {cmd.number} is {cmd.text}")
+        elif cmd.action == "merge":
+            src = speakers.get(cmd.number)
+            src_label = src.label if src else ""
+            error = speakers.merge(cmd.number, cmd.target)
+            if error:
+                console.line(f"[{hms(now)}] {error}. :ls lists the speakers.")
+            else:
+                dst = speakers.get(cmd.target)
+                console.line(f"[{hms(now)}] {src_label} merged into {dst.label}")
+        elif cmd.action == "note":
+            work.put(_Note(now, cmd.text))
+        elif cmd.action == "list":
+            for s in speakers.speakers:
+                where = f" ~{round(s.last_angle)}°" if s.last_angle is not None else ""
+                console.line(f"  :s{s.number}  {s.label}{where}")
+            if not speakers.speakers:
+                console.line("  no speakers yet")
+        elif cmd.action == "quit":
+            return True
+        elif cmd.action == "help":
+            console.line(HELP)
+        elif cmd.text:
+            console.line(cmd.text)
+        return False
+
     angle, speech = 0, False
 
     print(f"Recording to {path}")
-    print("[space] mute/unmute   [i] introductions on/off   [q] stop")
+    print("[space] mute/unmute   [i] introductions on/off   [q] stop   [:] command (:h help)")
     print('Introductions are on: say your names, e.g. "I\'m Jacob". Press i when done.')
     print("After that no new speakers are added; press i again if someone joins late.\n")
 
@@ -193,8 +238,20 @@ def run(
                     work.put(_Pause(held_pauses.pop(0)[1]))
 
                 # Keys.
-                for key in keys.read():
-                    if key == " ":
+                pending = keys.read()
+                while pending:
+                    if cmdline.active:
+                        lines, pending = cmdline.feed(pending)
+                        for line in lines:
+                            if run_command(line, now):
+                                stop = True
+                        last_status = -1.0  # redraw the status line now
+                        continue
+                    key, pending = pending[0], pending[1:]
+                    if key == ":":
+                        cmdline.open()
+                        last_status = -1.0
+                    elif key == " ":
                         mute.toggle()
                         sync_mute(now)
                     elif key in ("i", "I"):
@@ -227,7 +284,11 @@ def run(
                     usb_failures += 1
                     console.line(f"[{hms(now)}] USB read failed ({e}), continuing")
 
-                if now - last_status >= STATUS_EVERY_S:
+                if cmdline.active:
+                    if last_status < 0:
+                        console.set_status(cmdline.prompt)
+                        last_status = now
+                elif now - last_status >= STATUS_EVERY_S or last_status < 0:
                     last_status = now
                     if mute.muted:
                         status = f"MUTED  {hms(now)}  paused {human(now - (mute_since or now))}"
@@ -256,7 +317,7 @@ def run(
         writer.close(
             duration=now,
             speakers=[s.label for s in speakers.speakers],
-            renames={s.default_label: s.name for s in speakers.speakers if s.name},
+            renames={old: new for s in speakers.speakers for old, new in s.renames().items()},
         )
         if wav is not None:
             wav.close()
@@ -288,6 +349,9 @@ def _worker(work, transcriber, speakers, writer, console, intro, known) -> None:
             if isinstance(item, _Pause):
                 console.line(writer.paused(item.seconds))
                 continue
+            if isinstance(item, _Note):
+                console.line(writer.note(item.t, item.text))
+                continue
             text = transcriber.transcribe(item.segment.samples, audio.SAMPLE_RATE)
             if not text:
                 continue
@@ -296,8 +360,7 @@ def _worker(work, transcriber, speakers, writer, console, intro, known) -> None:
             who = speakers.assign(seg.samples, audio.SAMPLE_RATE, seg.start, item.angles)
             if intro.is_set() and who.speaker is not None and (heard := extract_name(text)):
                 name = known.snap(heard)
-                if name != who.speaker.name:
-                    who.speaker.name = name
+                if name != who.speaker.name and who.speaker.rename(name):
                     console.line(f"[{hms(seg.start)}] {who.speaker.default_label} is {name}")
             md = writer.line(seg.start, who.label, text)
             console.line(f"{md}   ({who.detail})")

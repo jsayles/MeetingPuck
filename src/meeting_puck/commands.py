@@ -1,0 +1,92 @@
+"""Vi-style command line while recording: `:` opens it, Enter runs, Esc cancels.
+
+Recording keeps going while you type. Commands:
+  :s2 Katie      name Speaker 2 (any name, several words fine)
+  :m3 1          merge Speaker 3 into Speaker 1 (same person, split by mistake)
+  :note <text>   add a timestamped note to the transcript
+  :ls            list the speakers
+  :q             stop recording
+  :h             help
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+ESC = "\x1b"
+ENTER = ("\r", "\n")
+BACKSPACE = ("\x7f", "\x08")
+
+HELP = (
+    ":s<N> <name> name   :m<A> <B> merge A into B   :note <text>   :ls speakers   :q stop   "
+    ":h help   (Esc cancels)"
+)
+
+
+@dataclass
+class Command:
+    action: str  # "name", "merge", "note", "list", "quit", "help", "error"
+    number: int | None = None
+    target: int | None = None  # merge: the speaker to merge into
+    text: str = ""
+
+
+def parse(line: str) -> Command:
+    line = line.strip()
+    if m := re.fullmatch(r"s\s*(\d+)\s+(\S.*)", line):
+        return Command("name", int(m.group(1)), text=m.group(2).strip())
+    if re.fullmatch(r"s\s*\d+", line):
+        return Command("error", text="Give a name, e.g. :s2 Katie")
+    if m := re.fullmatch(r"m\s*(\d+)\s+(\d+)", line):
+        return Command("merge", int(m.group(1)), target=int(m.group(2)))
+    if re.fullmatch(r"m\s*\d+", line):
+        return Command("error", text="Say which speaker to merge into, e.g. :m3 1")
+    if m := re.fullmatch(r"note\s+(\S.*)", line):
+        return Command("note", text=m.group(1).strip())
+    if line == "note":
+        return Command("error", text="Add the note text, e.g. :note decision: ship Friday")
+    if line in ("ls", "speakers"):
+        return Command("list")
+    if line in ("q", "quit", "wq", "x"):
+        return Command("quit")
+    if line in ("h", "help", ""):
+        return Command("help") if line else Command("error", text="")
+    return Command("error", text=f"Unknown command :{line}. {HELP}")
+
+
+class CommandLine:
+    def __init__(self) -> None:
+        self.active = False
+        self.buffer = ""
+
+    @property
+    def prompt(self) -> str:
+        return ":" + self.buffer
+
+    def open(self) -> None:
+        self.active, self.buffer = True, ""
+
+    def feed(self, keys: list[str]) -> tuple[list[str], list[str]]:
+        """Feed keys while active. Returns (submitted lines, keys left over after closing)."""
+        submitted: list[str] = []
+        i = 0
+        while i < len(keys) and self.active:
+            key = keys[i]
+            if key == ESC:
+                if keys[i + 1 : i + 2] == ["["]:  # arrow or other escape sequence: ignore
+                    i += 3
+                    continue
+                self.active, self.buffer = False, ""
+            elif key in ENTER:
+                submitted.append(self.buffer)
+                self.active, self.buffer = False, ""
+            elif key in BACKSPACE:
+                if self.buffer:
+                    self.buffer = self.buffer[:-1]
+                else:
+                    self.active = False  # backspace on an empty line closes it, like vi
+            elif key.isprintable():
+                self.buffer += key
+            i += 1
+        return submitted, keys[i:]

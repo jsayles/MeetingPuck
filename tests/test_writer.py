@@ -47,3 +47,22 @@ def test_rename_earlier_lines(tmp_path):
     assert "**[00:00:09] Speaker 10:** Hi." in text  # not Speaker 1
     assert "Speaker 1 said hello." in text  # spoken text is never rewritten
     assert "speakers: [Jacob Sayles]" in text
+
+
+def test_relabel_named_speaker(tmp_path):
+    w = TranscriptWriter(transcript_path(tmp_path, STARTED), STARTED, "m", "d")
+    w.line(1, "Speaker 2 (~170°)", "Hi.")
+    w.line(4, "Jacob Sales (~170°)", "Jacob Sales here.")
+    w.line(7, "Speaker 2", "No angle.")
+    w.close(duration=9, speakers=["Katie"], renames={"Speaker 2": "Katie", "Jacob Sales": "Katie"})
+    text = w.path.read_text()
+    assert "**[00:00:01] Katie (~170°):** Hi." in text
+    assert "**[00:00:04] Katie (~170°):** Jacob Sales here." in text  # spoken text untouched
+    assert "**[00:00:07] Katie:** No angle." in text
+
+
+def test_note_is_not_relabelled(tmp_path):
+    w = TranscriptWriter(transcript_path(tmp_path, STARTED), STARTED, "m", "d")
+    w.note(65, "Speaker 1 owns the follow-up")
+    w.close(duration=70, speakers=["Katie"], renames={"Speaker 1": "Katie"})
+    assert "> **[00:01:05] Note:** Speaker 1 owns the follow-up" in w.path.read_text()
