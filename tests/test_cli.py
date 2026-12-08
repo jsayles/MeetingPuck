@@ -90,3 +90,26 @@ def test_version(capsys):
     assert e.value.code == 0
     assert __version__ == version("meeting-puck")
     assert capsys.readouterr().out.strip() == f"puck.py {__version__}"
+
+
+def test_file_flag():
+    a = parse("-f", "memo.m4a", "client", "call", "-sp", "2")
+    assert a.file == Path("memo.m4a") and a.title == ["client", "call"] and a.speakers == 2
+    assert parse("--file", "x.wav").file == Path("x.wav")
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["-f", "x.m4a", "-ka"], "--keep-audio and --max-seconds are for live"),
+        (["-f", "x.m4a", "-ms", "5"], "--keep-audio and --max-seconds are for live"),
+        (["-f", "/no/such/file.m4a"], "no such file"),
+        (["--setup", "-f", "x.m4a"], "--setup only writes puck.toml"),
+    ],
+)
+def test_file_misuse(capsys, argv, message):
+    from meeting_puck.cli import main
+
+    with pytest.raises(SystemExit):
+        main(argv)
+    assert message in capsys.readouterr().err

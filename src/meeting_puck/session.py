@@ -381,6 +381,86 @@ def run(
         print(f"USB: {recovered} errors recovered by retry, {usb_failures} reads skipped")
 
 
+FILE_CHUNK_S = 0.5  # file mode: audio fed to the segmenter per step
+FILE_QUEUE = 2  # file mode: segments waiting for the worker, so progress tracks real work
+
+
+def file_started(src: Path, duration: float) -> dt.datetime:
+    """When a recording began: its modification time minus its length. Recorders
+    stamp the file when they save it, so this is a close guess, not a fact."""
+    saved = dt.datetime.fromtimestamp(src.stat().st_mtime).astimezone()
+    return saved - dt.timedelta(seconds=duration)
+
+
+def transcribe_file(
+    cfg: Config,
+    src: Path,
+    out_dir: Path,
+    title: str | None = None,
+    max_speakers: int | None = None,
+) -> None:
+    """Transcribe a recorded audio file through the same pipeline as a live session.
+    No puck: no mute, no LEDs, no direction. Introductions stay on throughout, and a
+    speaker's first name sticks."""
+    for model in needed(cfg):
+        require(model)
+
+    print(f"Reading {src}...", flush=True)
+    samples = audio.load_file(src)
+    duration = len(samples) / audio.SAMPLE_RATE
+
+    print(f"Loading Parakeet ({cfg.backend})...", flush=True)
+    transcriber = transcribe.make(cfg)
+    segmenter = Segmenter.silero(SILERO_VAD.path, audio.SAMPLE_RATE, cfg.max_segment_s)
+    speakers = SpeakerMap(
+        VoiceEmbedder(TITANET.path, num_threads=cfg.speaker_threads), max_speakers=max_speakers
+    )
+
+    started = file_started(src, duration)
+    path = transcript_path(out_dir, started, title)
+    writer = TranscriptWriter(path, started, transcriber.name, f"audio file {src.name}", title)
+
+    console = _Console()
+    intro = threading.Event()
+    intro.set()
+    known = KnownNames.load()
+    clock = _Clock()
+    clock.t0 = 0.0  # transcript time is file time
+    work: queue.Queue = queue.Queue(maxsize=FILE_QUEUE)
+    worker = threading.Thread(
+        target=_worker,
+        args=(work, transcriber, speakers, writer, console, intro, known, clock, True),
+        daemon=True,
+    )
+    worker.start()
+
+    step = int(FILE_CHUNK_S * audio.SAMPLE_RATE)
+    stopped_at: float | None = None
+    try:
+        for i in range(0, len(samples), step):
+            for seg in segmenter.feed(samples[i : i + step]):
+                console.set_status(f"Transcribing {hms(seg.start)} of {hms(duration)}")
+                work.put(_Line(seg, []))
+        for seg in segmenter.flush():
+            work.put(_Line(seg, []))
+    except KeyboardInterrupt:
+        stopped_at = segmenter.processed
+    finally:
+        work.put(None)
+        console.set_status("Finishing transcription...")
+        worker.join()
+        writer.close(
+            duration=stopped_at if stopped_at is not None else duration,
+            speakers=[s.label for s in speakers.speakers],
+            renames={old: new for s in speakers.speakers for old, new in s.renames().items()},
+        )
+
+    stopped = f", stopped at {hms(stopped_at)}" if stopped_at is not None else ""
+    print(f"\r\033[KSaved {path} ({hms(duration)}{stopped})")
+    if speakers.speakers:
+        print("Speakers: " + ", ".join(s.label for s in speakers.speakers))
+
+
 def status_line(
     started: bool, muted: bool, intro: bool, t: float, paused_s: float, speech: bool, angle: int
 ) -> str:
@@ -407,13 +487,21 @@ def _angles(doa_log, seg: Segment) -> list[float]:
     return [a for t, a, sp in doa_log if seg.start <= t <= seg.end and sp]
 
 
-def _worker(work, transcriber, speakers, writer, console, intro, known, clock) -> None:
+def _worker(
+    work, transcriber, speakers, writer, console, intro, known, clock, keep_names=False
+) -> None:
     # One thread, so the TitaNet extractor is only ever used from one place.
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="voiceprint") as voices:
-        _work_loop(work, transcriber, speakers, writer, console, intro, known, clock, voices)
+        _work_loop(
+            work, transcriber, speakers, writer, console, intro, known, clock, voices, keep_names
+        )
 
 
-def _work_loop(work, transcriber, speakers, writer, console, intro, known, clock, voices) -> None:
+def _work_loop(
+    work, transcriber, speakers, writer, console, intro, known, clock, voices, keep_names=False
+) -> None:
+    """keep_names (file mode): a speaker who has a name keeps it. Introductions stay on
+    for a whole file, so a later "name" is far more likely a mention than a correction."""
     while (item := work.get()) is not None:
         try:
             if isinstance(item, _Pause):
@@ -439,7 +527,7 @@ def _work_loop(work, transcriber, speakers, writer, console, intro, known, clock
                 who = speakers.introduce(name, seg.start, item.angles)
                 if who.speaker is not None:
                     console.line(f"[{when}] {who.speaker.default_label} is {name}")
-            elif heard:
+            elif heard and not (keep_names and who.speaker.name):
                 name = known.snap(heard)
                 if name != who.speaker.name and who.speaker.rename(name):
                     console.line(f"[{when}] {who.speaker.default_label} is {name}")

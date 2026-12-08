@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from meeting_puck import __version__, config, xvf
+from meeting_puck import __version__, audio, config, xvf
 from meeting_puck.commands import COMMAND_HELP, KEYS, table
 from meeting_puck.models import ModelMissing
 
@@ -19,6 +19,7 @@ EXAMPLES = [
     ("./puck.py", "start a session (muted: press space to begin)"),
     ("./puck.py weekly meeting", "transcript recordings/YYYYMMDD_HHMM_weekly_meeting.md"),
     ("./puck.py -ka board review", "also keep the audio as a WAV"),
+    ("./puck.py -f memo.m4a client call", "transcribe a recording made without the puck"),
     (
         "./puck.py --setup",
         "write puck.toml, download the models, make the puck dark when idle (once)",
@@ -81,6 +82,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="folder for the transcript (default: recordings)",
     )
     p.add_argument(
+        "-f",
+        "--file",
+        type=Path,
+        metavar="PATH",
+        help="transcribe this audio file instead of recording from the puck (any format "
+        "macOS reads: m4a, wav, mp3, aiff), then exit (default: record live)",
+    )
+    p.add_argument(
         "-ka",
         "--keep-audio",
         action="store_true",
@@ -109,13 +118,32 @@ def main(argv: list[str] | None = None) -> None:
     title = " ".join(args.title).strip() or None
 
     if args.setup:
-        recording_opts = args.keep_audio or args.speakers or args.max_seconds
+        recording_opts = args.keep_audio or args.speakers or args.max_seconds or args.file
         if title or recording_opts or args.out != Path("recordings"):
             parser.error("--setup only writes puck.toml and downloads models; use it on its own")
         _setup()
         return
 
     from meeting_puck import session
+
+    if args.file is not None:
+        if args.keep_audio or args.max_seconds:
+            parser.error("--file reads a recording; --keep-audio and --max-seconds are for live")
+        if not args.file.is_file():
+            parser.error(f"--file: no such file: {args.file}")
+        try:
+            session.transcribe_file(
+                cfg=config.load(),
+                src=args.file,
+                out_dir=args.out,
+                title=title,
+                max_speakers=args.speakers,
+            )
+        except (audio.ConvertError, ModelMissing, config.ConfigError) as e:
+            raise SystemExit(str(e)) from None
+        except KeyboardInterrupt:
+            raise SystemExit(130) from None
+        return
 
     try:
         session.run(

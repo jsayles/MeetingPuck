@@ -1,7 +1,9 @@
 """Pick speakers' names out of what they say, and fix spellings from a list.
 
 While introductions mode is on, a remark like "I'm Jacob", "my name is Jacob
-Sayles", "this is Jacob" or just "Jacob Sayles." names the voice that said it.
+Sayles", "this is Jacob" or just "Jacob Sayles." names the voice that said it. The
+introduction must open the remark or a sentence (after at most a greeting), so a
+mention like "one of the leads is Maria Chen" does not count.
 Parakeet writes names capitalized, so the name must start with a capital letter;
 that keeps "I'm sorry" and "this is great" out. A short blocklist handles
 capitalized words that are not names.
@@ -21,8 +23,11 @@ from pathlib import Path
 NAMES_FILE = Path(os.environ.get("PUCK_NAMES", Path(__file__).resolve().parents[2] / "names.txt"))
 
 _NAME = r"([A-Z][\w'-]*(?: [A-Z][\w'-]*){0,2})"
+# An introduction opens a remark or a sentence, after at most a greeting or filler:
+# "Okay. This is Jacob", "Hi, I'm Maria", but not "one of the leads is Maria Chen".
+_LEAD = r"(?:^|[.!?] +)(?i:(?:hi|hello|hey|okay|ok|so|yeah|yes|um|uh|oh|well|and)\b[,.!]? *)*"
 _PATTERNS = [
-    re.compile(r"(?i:\bmy name is|\bmy name's|\bi'm|\bi am|\bthis is|\bcall me) " + _NAME),
+    re.compile(_LEAD + r"(?i:my name is|my name's|i'm|i am|this is|call me) " + _NAME),
     re.compile(r"^(?i:hi|hello|hey)?[,!. ]*" + _NAME + r"[.!]?$"),  # the whole remark is a name
 ]
 
@@ -37,7 +42,10 @@ _NOT_NAME_WORDS = """
     Absolutely Definitely Exactly Totally Probably Correct True Agreed Awesome Interesting
     Zero One Two Three Four Five Six Seven Eight Nine Ten Eleven Twelve Thirteen Fourteen
     Fifteen Sixteen Seventeen Eighteen Nineteen Twenty Thirty Forty Fifty Sixty Half Quarter
+    Starting Getting Looking Trying Working Thinking Coming
     """
+# Contractions are never names: "I'm I'm around" is a stammer, not "I'm" introducing "I'm".
+_CONTRACTION = re.compile(r"'(?:m|re|ve|ll|d)$|n't$", re.IGNORECASE)
 _NOT_NAMES = {w.lower() for w in _NOT_NAME_WORDS.split()}
 
 
@@ -51,7 +59,12 @@ def extract_name(text: str) -> str | None:
         name = m.group(1)
         # "This is Jacob's laptop" is not an introduction.
         first = name.split()[0]
-        if len(first) < 2 or first.lower() in _NOT_NAMES or re.search(r"'s\b", name):
+        if (
+            len(first) < 2
+            or first.lower() in _NOT_NAMES
+            or _CONTRACTION.search(first)
+            or re.search(r"'s\b", name)
+        ):
             continue
         return name
     return None

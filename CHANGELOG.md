@@ -6,8 +6,14 @@ Each release is a `vX.Y.Z` git tag with a GitHub release whose notes are that ve
 
 ## [Unreleased]
 
+### Added
+
+- Transcribe a recording made without the puck: `./puck.py -f memo.m4a client call` (`--file`). Reads any format macOS can (m4a, wav, mp3) and runs the same transcription, speakers and names. A speaker named from an introduction keeps that name for the whole file.
+
 ### Fixed
 
+- Names were picked up from the middle of sentences: "one of the leads is Maria Chen" named the speaker Maria Chen. An introduction now has to open a remark or a sentence (after at most a greeting, as in "Okay. This is Jacob" or "Hi, I'm Maria").
+- Contractions and stammers became names: "I'm I'm around" named a speaker "I'm". Contractions, and one-word remarks such as "Starting.", are no longer taken as names.
 - A one-word answer during introductions renamed a speaker: "What time is that?" "Eleven." made Speaker 1 "Eleven". Numbers, times of day and common one-word answers ("Noon", "Tomorrow", "Absolutely") are no longer taken as names.
 
 ## [0.2.0] - 2026-11-30

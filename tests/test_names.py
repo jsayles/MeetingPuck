@@ -7,6 +7,9 @@ def test_introductions():
     assert extract_name("My name is Ana López.") == "Ana López"
     assert extract_name("Jacob Sayles.") == "Jacob Sayles"
     assert extract_name("Hello, Priya!") == "Priya"
+    assert extract_name("Um, I'm Priya.") == "Priya"
+    assert extract_name("Yeah. Hi, this is Priya from Chicago.") == "Priya"
+    assert extract_name("Thanks for joining. My name is Priya.") == "Priya"
 
 
 def test_not_introductions():
@@ -29,6 +32,14 @@ def test_not_introductions():
         "Noon.",
         "Tomorrow.",
         "Absolutely.",
+        # Patterns seen in a real meeting (2026-12-08): a mention, a stammer, a one-word remark.
+        "basically one of the people spearheading all of this is Maria Chen from the library.",
+        "And so I'm I'm around as well.",
+        "Whenever I'm I'm online I just put it on.",
+        "I'm.",
+        "Starting.",
+        "I'll.",
+        "We're Done.",
     ]:
         assert extract_name(text) is None, text
 
