@@ -6,10 +6,11 @@ Each release is a `vX.Y.Z` git tag with a GitHub release whose notes are that ve
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
 ### Added
 
 - Transcribe a recording made without the puck: `./puck.py -f memo.m4a client call` (`--file`). Reads any format macOS can (m4a, wav, mp3) and runs the same transcription, speakers and names. A speaker named from an introduction keeps that name for the whole file.
-
 - Expect a number of speakers mid-session: `:sp 2` (also `:speakers`), the same setting as `-sp`. `:sp` alone shows the count and who is on the list, `:sp 0` removes it.
 - Name a speaker before they speak: `:s2 James` when only Speaker 1 exists names the next new voice.
 
@@ -58,7 +59,8 @@ First release: a table-top meeting recorder that turns a ReSpeaker XVF3800 puck 
 - Markdown transcript with frontmatter (title, local date and time zone, duration, model, device, speakers), pause markers and notes, written line by line so a crash keeps what was said.
 - README guide to flashing the puck's USB firmware and checking it with `xvf_host.py`.
 
-[Unreleased]: https://github.com/jsayles/MeetingPuck/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/jsayles/MeetingPuck/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/jsayles/MeetingPuck/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jsayles/MeetingPuck/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/jsayles/MeetingPuck/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/jsayles/MeetingPuck/releases/tag/v0.1.0
