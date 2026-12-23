@@ -158,14 +158,20 @@ def run(
         cmd = parse(line)
         if cmd.action == "name":
             speaker = speakers.get(cmd.number)
-            if speaker is None:
-                known_list = ", ".join(s.default_label for s in speakers.speakers) or "none yet"
-                console.line(
-                    f"[{hms(clock.rel(now))}] No Speaker {cmd.number} (known: {known_list})"
-                )
-            else:
+            if speaker is not None:
                 speaker.rename(cmd.text, by_hand=True)
                 console.line(f"[{hms(clock.rel(now))}] Speaker {cmd.number} is {cmd.text}")
+            elif error := speakers.reserve(cmd.number, cmd.text):
+                console.line(f"[{hms(clock.rel(now))}] {error}")
+            else:
+                console.line(
+                    f"[{hms(clock.rel(now))}] Speaker {cmd.number} is {cmd.text} "
+                    "(waiting for their voice)"
+                )
+        elif cmd.action == "speakers":
+            if cmd.number is not None:
+                speakers.set_expected(cmd.number)
+            console.line(f"[{hms(clock.rel(now))}] {_roster(speakers)}")
         elif cmd.action == "merge":
             src = speakers.get(cmd.number)
             src_label = src.label if src else ""
@@ -178,9 +184,12 @@ def run(
         elif cmd.action == "note":
             work.put(_Note(now, cmd.text))
         elif cmd.action == "list":
+            if speakers.max_speakers is not None:
+                console.line(f"  {len(speakers.speakers)} of {speakers.max_speakers} expected")
             for s in speakers.speakers:
                 where = f" ~{round(s.last_angle)}°" if s.last_angle is not None else ""
-                console.line(f"  :s{s.number}  {s.label}{where}")
+                waiting = " (waiting for their voice)" if s.reserved else ""
+                console.line(f"  :s{s.number}  {s.label}{where}{waiting}")
             if not speakers.speakers:
                 console.line("  no speakers yet")
         elif cmd.action == "quit":
@@ -200,7 +209,12 @@ def run(
     print("[space] mute/unmute   [i] introductions on/off   [q] stop   [:] command (:h help)")
     print()
     print('Introductions are on: say your names, e.g. "I\'m Jacob". Press i when done.')
-    print("After that no new speakers are added; press i again if someone joins late.\n")
+    if max_speakers is None:
+        print("After that no new speakers are added; press i again if someone joins late,")
+        print("or set how many to expect with :sp N.\n")
+    else:
+        print(f"Expecting {max_speakers} speakers: room is kept for them after introductions.")
+        print("Name someone before they speak with :s2 Name; :sp N changes the count.\n")
 
     def t_now() -> float:
         return frames / audio.SAMPLE_RATE
@@ -287,13 +301,11 @@ def run(
                     elif key in ("i", "I"):
                         if intro.is_set():
                             intro.clear()
-                            roster = ", ".join(s.label for s in speakers.speakers) or "nobody"
-                            console.line(
-                                f"[{hms(now)}] introductions off. Speakers: {roster}. "
-                                "No new speakers until you press i again."
-                            )
+                            speakers.open = False
+                            console.line(f"[{hms(now)}] introductions off. {_roster(speakers)}")
                         else:
                             intro.set()
+                            speakers.open = True
                             console.line(f"[{hms(now)}] introductions on: new voices can join")
                     elif key in ("q", "Q"):
                         stop = True
@@ -459,6 +471,21 @@ def transcribe_file(
     print(f"\r\033[KSaved {path} ({hms(duration)}{stopped})")
     if speakers.speakers:
         print("Speakers: " + ", ".join(s.label for s in speakers.speakers))
+
+
+def _roster(speakers: SpeakerMap) -> str:
+    """One line on the speaker list: who is on it, and whether there is room."""
+    names = ", ".join(s.label + (" (waiting)" if s.reserved else "") for s in speakers.speakers)
+    who = f"Speakers: {names or 'nobody yet'}."
+    room = speakers.room
+    if room is None:
+        if speakers.open:
+            return f"{who} New voices can join (introductions on)."
+        return f"{who} No new speakers until you press i again or set :sp N."
+    expected = f"{speakers.max_speakers} expected"
+    if room:
+        return f"{who} {expected}, room for {room} more."
+    return f"{who} {expected}, no room for more (:sp N changes it)."
 
 
 def status_line(

@@ -100,7 +100,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--speakers",
         type=int,
         metavar="N",
-        help="at most N speakers (default: no limit)",
+        help="expect N speakers: at most N, and room is kept for them after "
+        "introductions end; change it mid-session with :sp (default: no count)",
     )
     p.add_argument(
         "-ms",

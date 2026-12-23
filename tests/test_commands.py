@@ -11,6 +11,15 @@ def test_parse_name():
     assert parse("s 3 Bo").number == 3
 
 
+def test_parse_speakers():
+    assert (parse("sp").action, parse("sp").number) == ("speakers", None)
+    assert (parse("sp 2").action, parse("sp 2").number) == ("speakers", 2)
+    assert parse("speakers 3").number == 3 and parse("speakers").action == "speakers"
+    assert parse("sp 0").number == 0
+    assert parse("sp two").action == "error"
+    assert parse("s2 Katie").action == "name"  # :s<N> is unchanged
+
+
 def test_parse_others():
     assert parse("sls").action == "list"
     assert parse("ls").action == "error"  # speaker commands all start with s

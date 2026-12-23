@@ -15,6 +15,7 @@ Table-top meeting recorder: ReSpeaker XVF3800 puck over USB, Python app on the M
 
 - **`./puck.py` has no subcommands:** `./puck.py [TITLE WORDS...] [options]` starts a session; everything else is an option.
 - **Every option has a `--long-form` and a short form made of its initials** (`--keep-audio` / `-ka`). A one-word option may use more of the word when its initial is taken (`--speakers` / `-sp`, since `-s` is `--setup`).
+- **A setting you can give at launch and change mid-session uses the same name in both:** the `:` command accepts the option's short and long names (`-sp` / `--speakers` and `:sp` / `:speakers`).
 - **Any new or changed option, key or `:` command must update, in the same change:**
   1. the `-h` text: an option's argparse `help=` (say the default), or the `KEYS` / `COMMAND_HELP` table in `src/meeting_puck/commands.py` for keys and `:` commands (that table builds both `-h` and the in-session `:h`);
   2. README.md ("Options" and "Keys and `:` commands"), plus environment variables there.

@@ -208,3 +208,86 @@ def test_known_voice_beats_placeholder():
     m.introduce("Katie", 1, [200])  # e.g. a short intro whose direction was off
     a = m.assign(clip("alice"), SR, 2, [200])
     assert a.speaker.number == 1 and a.how == "voice"
+
+
+VOICES["alice-35"] = np.array([0.35, 0.0, 0.9367])  # similarity 0.35 to alice
+VOICES["alice-20"] = np.array([0.2, 0.0, 0.9798])  # similarity 0.2 to alice
+
+
+def test_expected_count_keeps_room_after_introductions():
+    m = SpeakerMap(fake_embed, max_speakers=2)
+    m.assign(clip("alice"), SR, 0, [200])
+    m.open = False  # introductions off
+    assert m.room == 1
+    late = m.assign(clip("bob"), SR, 60, [90])
+    assert late.speaker.number == 2 and late.how == "new voice"
+    assert m.assign(clip("carol"), SR, 70, [300]).speaker is None  # full
+    assert m.room == 0
+
+
+def test_removing_the_count_closes_the_roster_again():
+    m = SpeakerMap(fake_embed, max_speakers=2)
+    m.assign(clip("alice"), SR, 0, [200])
+    m.open = False
+    m.set_expected(0)
+    assert m.max_speakers is None and m.room is None
+    assert m.assign(clip("bob"), SR, 5, [90]).speaker is None
+
+
+def strict_map() -> SpeakerMap:
+    m = SpeakerMap(fake_embed, max_speakers=3)
+    m.assign(clip("alice"), SR, 0, [200])
+    m.open = False
+    return m
+
+
+def test_strict_new_speaker_test_outside_introductions():
+    # A middling match from the same direction is not a new person (and too weak to force).
+    a = strict_map().assign(clip("alice-35"), SR, 5, [200])
+    assert a.speaker is None and a.how == "no match"
+    # The same middling match from a new direction is.
+    assert strict_map().assign(clip("alice-35"), SR, 5, [90]).speaker.number == 2
+    # A clearly different voice is new from any direction (one video call, one laptop).
+    assert strict_map().assign(clip("alice-20"), SR, 5, [200]).speaker.number == 2
+    # No direction: only the clear difference counts.
+    assert strict_map().assign(clip("alice-35"), SR, 5, []).speaker is None
+    assert strict_map().assign(clip("alice-20"), SR, 5, []).speaker.number == 2
+
+
+def test_introductions_on_keep_the_normal_test():
+    m = SpeakerMap(fake_embed, max_speakers=3)
+    m.assign(clip("alice"), SR, 0, [200])
+    assert m.assign(clip("alice-35"), SR, 5, [200]).speaker.number == 2
+
+
+def test_reserve_names_the_next_new_voice():
+    m = SpeakerMap(fake_embed, max_speakers=2)
+    m.assign(clip("alice"), SR, 0, [200])
+    m.open = False
+    assert m.reserve(3, "James") == "No Speaker 3. Next is Speaker 2"
+    assert m.reserve(2, "James") is None
+    assert m.room == 0 and m.get(2).reserved
+    # Long after, from anywhere: the reserved slot fills even though the count is full.
+    a = m.assign(clip("bob"), SR, 600, [90])
+    assert a.label == "James (~90°)" and a.speaker.number == 2
+    assert not a.speaker.reserved and a.speaker.name_locked
+    assert m.assign(clip("bob"), SR, 610, [90]).how == "voice"
+
+
+def test_reserve_needs_room():
+    m = SpeakerMap(fake_embed)
+    m.assign(clip("alice"), SR, 0, [200])
+    m.open = False  # introductions off, no count
+    assert m.reserve(2, "James").startswith("No room for a new speaker")
+    m.open = True  # introductions on: room
+    assert m.reserve(2, "James") is None
+    assert m.assign(clip("bob"), SR, 5, [200]).label == "James (~200°)"
+
+
+def test_merge_frees_a_slot_under_a_count():
+    m = SpeakerMap(fake_embed, max_speakers=2)
+    m.assign(clip("alice"), SR, 0, [200])
+    m.assign(clip("bob"), SR, 1, [90])
+    m.open = False
+    assert m.merge(2, 1) is None and m.room == 1
+    assert m.assign(clip("carol"), SR, 9, [300]).speaker.number == 3

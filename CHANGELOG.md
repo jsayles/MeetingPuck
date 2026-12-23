@@ -10,6 +10,14 @@ Each release is a `vX.Y.Z` git tag with a GitHub release whose notes are that ve
 
 - Transcribe a recording made without the puck: `./puck.py -f memo.m4a client call` (`--file`). Reads any format macOS can (m4a, wav, mp3) and runs the same transcription, speakers and names. A speaker named from an introduction keeps that name for the whole file.
 
+- Expect a number of speakers mid-session: `:sp 2` (also `:speakers`), the same setting as `-sp`. `:sp` alone shows the count and who is on the list, `:sp 0` removes it.
+- Name a speaker before they speak: `:s2 James` when only Speaker 1 exists names the next new voice.
+
+### Changed
+
+- `-sp N` now means "expect N speakers": besides the cap, room is kept for them after introductions end, so someone who did not speak during introductions still gets a speaker of their own.
+- With introductions off and room on the list, a new speaker needs more evidence: a voice that matches nobody at all, or one that matches nobody well and comes from a new direction.
+
 ### Fixed
 
 - Names were picked up from the middle of sentences: "one of the leads is Maria Chen" named the speaker Maria Chen. An introduction now has to open a remark or a sentence (after at most a greeting, as in "Okay. This is Jacob" or "Hi, I'm Maria").

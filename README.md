@@ -218,7 +218,7 @@ Every option has a `--long-form` and a short form made of its initials (`--keep-
 | `-o DIR` | `--out DIR` | `recordings` | Folder for the transcript. |
 | `-f PATH` | `--file PATH` | record live | Transcribe a recording instead of recording from the puck, then exit. Reads any format macOS can (m4a, wav, mp3, aiff), through the built-in `afconvert`. The same speech, speaker and name detection runs, with introductions on throughout and no direction data; once a speaker has a name from an introduction, later mentions of other names do not change it. The transcript is named after the file's start time (its modification time minus its length). Not with `--keep-audio` or `--max-seconds`. Ctrl-C stops and saves what is done. |
 | `-ka` | `--keep-audio` | off | Also save the audio as a WAV with the same name as the transcript (16 kHz mono). |
-| `-sp N` | `--speakers N` | no limit | At most N speakers. Once N voices are known, no new speakers are added, even during introductions. |
+| `-sp N` | `--speakers N` | no count | Expect N speakers. At most N, and room is kept for them after introductions end: someone who has not spoken yet still gets a slot (see the speaker list notes below). Change it mid-session with `:sp N`. |
 | `-ms S` | `--max-seconds S` | run until stopped | Stop by itself after S seconds. For testing. |
 
 **No puck?** Record with QuickTime (File > New Audio Recording) or Voice Memos, then run `./puck.py -f recording.m4a client call`. A laptop mic has none of the puck's beamforming or noise reduction, so expect a weaker transcript.
@@ -244,7 +244,7 @@ The transcript frontmatter (`model:`) records which backend ran, including the O
 | Key | Action |
 |---|---|
 | `space` | Mute / unmute. **A session starts muted**: press space to begin recording. |
-| `i` | Introductions on / off (closes or reopens the speaker list) |
+| `i` | Introductions on / off (closes or reopens the speaker list, unless `:sp` leaves room) |
 | `q` | Stop (Ctrl-C also stops) |
 | `:` | Open the command line (vi style). Recording keeps going while you type. |
 
@@ -252,9 +252,10 @@ Command line: speaker commands all start with `s`. Type the command after `:`, t
 
 | Command | Action |
 |---|---|
-| `:s<N> <name>` | Name speaker N, e.g. `:s2 Katie` or `:s2 Katie Smith`. Earlier lines are relabelled when the file closes, even if the speaker already had a name. A name set this way wins: introductions will not change it. |
+| `:s<N> <name>` | Name speaker N, e.g. `:s2 Katie` or `:s2 Katie Smith`. Earlier lines are relabelled when the file closes, even if the speaker already had a name. A name set this way wins: introductions will not change it. For someone who has not spoken yet, it names the next new voice (it must be the next unused number, e.g. `:s2` when only Speaker 1 exists, and there must be room: introductions on, or `:sp` / `-sp` leaving a slot). |
 | `:sm<A> <B>` | Merge speaker A into speaker B, e.g. `:sm3 1` when one person was split into two. A's earlier lines are relabelled as B when the file closes, and B's voiceprint learns from A's, so the split is less likely to happen again. Speaker numbers are never reused. |
-| `:sls` | List the speakers with their numbers and last direction. |
+| `:sls` | List the speakers with their numbers and last direction, and how many are expected if a count is set. |
+| `:sp <N>` | Expect N speakers, e.g. `:sp 2`: the same setting as `-sp`, with the same name (also `:speakers`). Room is kept for them after introductions end. `:sp` alone shows the count and who is on the list; `:sp 0` removes the count. Setting it lower than the speakers there are only closes the list: nobody is removed. |
 | `:note <text>` | Add a timestamped note to the transcript, e.g. `:note decision: ship Friday`. It appears in the transcript as `> [00:12:04] Note: decision: ship Friday` (a quote block) and in the terminal as `[00:12:04] Note: decision: ship Friday`. |
 | `:q` | Stop recording (also `:quit`, `:wq`, `:x`). |
 | `:h` | Show the commands (also `:help`). |
@@ -293,10 +294,11 @@ uv run ruff format . && uv run ruff check . && uv run pytest
 
 - **Starts muted.** The ring breathes blue and nothing is recorded until you press space (or the puck's button). The transcript clock starts then, so the first line is near `00:00:00` however long you waited. If you stop without ever unmuting, no file is written.
 - **Ring:** red while recording (red means recording), with a brighter red light pointing at whoever is talking. The red stays on when the room is quiet. Slow breathing blue while muted. Dark when `puck.py` is not running. The small red light in the middle is the chip's own mute light: it is on whenever the mics are cut.
-- **Status line** (bottom of the terminal): `MUTED` (nothing recorded), `INTRO` (recording, introductions on) or `RECORD` (recording, speaker list closed), then the transcript time and what the puck hears. The columns never move.
+- **Status line** (bottom of the terminal): `MUTED` (nothing recorded), `INTRO` (recording, introductions on) or `RECORD` (recording, introductions off), then the transcript time and what the puck hears. The columns never move.
 - **Mute:** the space bar or the puck's mute button. Both use the chip's hardware mute, so the mics really go silent, and both stay in sync. While recording, the app owns the button. On exit it hands the button back to the firmware.
 - **Introductions and the speaker list:** introductions are on when the session starts, and the status line says `INTRO` once you are recording. Each person says their name ("I'm Jacob", "my name is Jacob Sayles", or just "Jacob Sayles") and their label changes from `Speaker 1` to the name, including lines written before. A short "I'm Jacob" is enough: it names a new speaker, and that person's next longer remark fills in their voice. While introductions are on, a voice that matches nobody becomes a new speaker.
-- **Press `i` when everyone has introduced themselves.** That closes the speaker list: no new speakers are guessed after that. A remark goes to the closest known voice if it is close enough, otherwise it is labelled `Speaker ?`, so a stranger's words (someone in the next room, a video) are never put in a real person's mouth. If someone joins late, press `i`, they introduce themselves, press `i` again.
+- **Press `i` when everyone has introduced themselves.** Without a count that closes the speaker list: no new speakers are guessed after that. A remark goes to the closest known voice if it is close enough, otherwise it is labelled `Speaker ?`, so a stranger's words (someone in the next room, a video) are never put in a real person's mouth. If someone joins late, press `i`, they introduce themselves, press `i` again.
+- **Expect a number of speakers** with `-sp 2` or `:sp 2` when you know how many there will be. The list then stays open until there are that many, even with introductions off; names are only listened for while introductions are on. Name someone before they speak with `:s2 James`: their first line is labelled James. With introductions off a new speaker needs more evidence, so your own voice on an off day does not take the empty slot: a voice that matches nobody at all, or one that matches nobody well and comes from a direction no known speaker was last heard from. Several people on one video call share the laptop's direction, so they need the clearer voice difference. These thresholds are first guesses until a real multi-person recording. Lines spoken before someone gets a slot keep their old label. If a stray voice takes the slot, `:sm2 1` frees it again.
 - **Fix a name by hand:** `:sls` shows the speaker numbers, `:s2 Katie` names Speaker 2. Use it when a name was misheard or someone did not introduce themselves. If one person was split into two speakers, `:sm3 1` merges them.
 - **Spelling:** put known names in `names.txt` next to `puck.py`, one per line. A heard name close to a listed one takes the listed spelling (Parakeet hears "Jacob Sales", the transcript says "Jacob Sayles"); a first name alone also matches. `names.txt` stays out of git.
 - **Distant voices:** speech from another room transcribes badly and matches nobody well. With the speaker list closed it shows as `Speaker ?`.
